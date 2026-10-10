@@ -1,0 +1,20 @@
+#!/bin/sh
+# Launcher for the HTTP client. Usage: sudo ./client/run-client URL [-o OUTFILE] [--log LOGFILE]
+DIR=$(cd "$(dirname "$0")/.." && pwd)
+
+# The kernel has no socket for our raw-socket connection, so it would answer
+# the server's SYN-ACK and data with RSTs. Our source ports (61000-65535) lie
+# outside Linux's ephemeral range, so dropping RSTs from them affects only us.
+RULE="OUTPUT -p tcp --sport 61000:65535 --tcp-flags RST RST -j DROP"
+iptables -C $RULE 2>/dev/null || iptables -A $RULE 2>/dev/null
+
+# GRO would merge received segments before they reach the raw socket, and the
+# merged packet fails the TCP checksum check.
+if command -v ethtool >/dev/null 2>&1; then
+    for path in /sys/class/net/*; do
+        name=$(basename "$path")
+        [ "$name" = lo ] || ethtool -K "$name" gro off lro off >/dev/null 2>&1
+    done
+fi
+
+exec "$DIR/build/http_client" "$@"
