@@ -1,5 +1,4 @@
 #!/bin/sh
-# Launcher for the HTTP server. Usage: sudo ./server/run-server [-p PORT] [-d DOCROOT] [--log LOGFILE]
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 
 PORT=8080
@@ -9,13 +8,11 @@ for arg in "$@"; do
     prev=$arg
 done
 
-# The kernel has no listening socket on PORT, so it would answer every SYN
-# with a RST. Drop the kernel's RSTs from that port; our stack never sends RST.
+# drop resets from listen port
 RULE="OUTPUT -p tcp --sport $PORT --tcp-flags RST RST -j DROP"
 iptables -C $RULE >/dev/null 2>&1 || iptables -A $RULE 2>/dev/null
 
-# GRO would merge received segments before they reach the raw socket, and the
-# merged packet fails the TCP checksum check.
+# gro merges break our checksum
 if command -v ethtool >/dev/null 2>&1; then
     for path in /sys/class/net/*; do
         name=$(basename "$path")
@@ -23,5 +20,4 @@ if command -v ethtool >/dev/null 2>&1; then
     done
 fi
 
-# DOCROOT defaults to ./www relative to the caller's directory, so no cd here.
 exec "$DIR/build/http_server" "$@"

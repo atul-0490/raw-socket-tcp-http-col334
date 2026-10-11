@@ -14,16 +14,15 @@ RawSocket::RawSocket() {
         perror("socket(SOCK_RAW)");
         return;
     }
-    int on = 1;
+    int on = 1; // we supply the ip header
     if (setsockopt(fd_, IPPROTO_IP, IP_HDRINCL, &on, sizeof on) < 0) {
         perror("setsockopt(IP_HDRINCL)");
         close(fd_);
         fd_ = -1;
         return;
     }
-    // Every TCP packet for the host is copied here; a big buffer avoids drops
-    // during fast transfers. FORCE needs root and ignores rmem_max.
-    int size = 8 * 1024 * 1024;
+
+    int size = 8 * 1024 * 1024; // big buffer needs root force
     if (setsockopt(fd_, SOL_SOCKET, SO_RCVBUFFORCE, &size, sizeof size) < 0)
         setsockopt(fd_, SOL_SOCKET, SO_RCVBUF, &size, sizeof size);
 }
@@ -40,8 +39,7 @@ bool RawSocket::send(const uint8_t* packet, size_t len, uint32_t dst_ip) {
         ssize_t n = sendto(fd_, packet, len, 0, reinterpret_cast<sockaddr*>(&to), sizeof to);
         if (n == ssize_t(len)) return true;
         if (n < 0 && errno == EINTR) continue;
-        // ENOBUFS/EAGAIN: the packet is lost, and retransmission recovers it.
-        return false;
+        return false; // retransmit covers a lost send
     }
 }
 
@@ -59,7 +57,7 @@ ssize_t RawSocket::receive(uint8_t* buf, size_t cap, int timeout_ms) {
     }
 }
 
-uint32_t local_address_for(uint32_t dst_ip) {
+uint32_t local_address_for(uint32_t dst_ip) { // local address without sending
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) return 0;
     sockaddr_in to{};

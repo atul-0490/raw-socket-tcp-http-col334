@@ -4,10 +4,10 @@ uint32_t checksum_add(const uint8_t* data, size_t len, uint32_t sum) {
     size_t i = 0;
     for (; i + 1 < len; i += 2) {
         sum += (uint32_t(data[i]) << 8) | data[i + 1];
-        // Fold early so the 32-bit sum cannot overflow on large buffers.
-        if (sum & 0x80000000u) sum = (sum & 0xFFFF) + (sum >> 16);
+
+        if (sum & 0x80000000u) sum = (sum & 0xFFFF) + (sum >> 16); // fold early to avoid overflow
     }
-    if (i < len) sum += uint32_t(data[i]) << 8;
+    if (i < len) sum += uint32_t(data[i]) << 8; // odd byte pads high
     return sum;
 }
 

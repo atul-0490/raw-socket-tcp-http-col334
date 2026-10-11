@@ -1,5 +1,4 @@
-# Run `make` in the top-level directory. Binaries go to build/.
-
+# output binaries under build
 CXX := g++
 CXXFLAGS := -std=c++17 -O2 -Wall -Wextra
 BUILD := build

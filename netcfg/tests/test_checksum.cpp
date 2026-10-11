@@ -1,5 +1,3 @@
-// tests/test_checksum.cpp — checksum, IPv4 and TCP header tests (not part of the submission).
-
 #include <cstdio>
 #include <cstring>
 
@@ -23,7 +21,7 @@ static void check_true(const char* name, bool cond) {
 int main() {
     uint8_t ip_header[20] = {0x45, 0x00, 0x00, 0x73, 0x00, 0x00, 0x40, 0x00, 0x40, 0x11,
                              0x00, 0x00, 0xc0, 0xa8, 0x00, 0x01, 0xc0, 0xa8, 0x00, 0xc7};
-    check("RFC example IPv4 header", internet_checksum(ip_header, 20), 0xB861);
+    check("RFC example IPv4 header", internet_checksum(ip_header, 20), 0xB861); // sample checksum from rfc
     ip_header[10] = 0xb8;
     ip_header[11] = 0x61;
     check("same header verifies to 0", internet_checksum(ip_header, 20), 0x0000);
@@ -33,8 +31,7 @@ int main() {
     check("FF FF FF FF", internet_checksum(ffs, 4), 0x0000);
     check("empty buffer", internet_checksum(nullptr, 0), 0xFFFF);
 
-    // Build an IPv4 + TCP SYN and parse it back.
-    uint32_t src = 0x0A0A010A, dst = 0x0A0A030A;  // 10.10.1.10 -> 10.10.3.10
+    uint32_t src = 0x0A0A010A, dst = 0x0A0A030A; // client address to server
     uint8_t packet[64];
     TcpInfo syn;
     syn.src_port = 62425;
@@ -57,7 +54,6 @@ int main() {
     check("TCP flags", parsed.flags, 0x02);
     check("TCP seq", parsed.seq, 1000);
 
-    // Odd payload length and a corrupted byte.
     const char* text = "GET / HTTP/1.1\r\n\r\n!";
     TcpInfo data;
     data.src_port = 62425;
@@ -72,7 +68,7 @@ int main() {
     check_true("odd-length data segment parses",
                parse_tcp_segment(packet + 20, tcp_len, src, dst, parsed) && parsed.mss == -1 &&
                    parsed.payload_len == strlen(text));
-    packet[20 + tcp_len - 1] ^= 0x01;
+    packet[20 + tcp_len - 1] ^= 0x01; // flip the last data byte
     check_true("corrupted segment is rejected", !parse_tcp_segment(packet + 20, tcp_len, src, dst, parsed));
 
     printf("%s\n", failures ? "SOME TESTS FAILED" : "ALL TESTS PASSED");

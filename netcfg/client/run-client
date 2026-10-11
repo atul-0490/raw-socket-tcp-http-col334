@@ -1,15 +1,11 @@
 #!/bin/sh
-# Launcher for the HTTP client. Usage: sudo ./client/run-client URL [-o OUTFILE] [--log LOGFILE]
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 
-# The kernel has no socket for our raw-socket connection, so it would answer
-# the server's SYN-ACK and data with RSTs. Our source ports (61000-65535) lie
-# outside Linux's ephemeral range, so dropping RSTs from them affects only us.
+# drop resets the kernel sends
 RULE="OUTPUT -p tcp --sport 61000:65535 --tcp-flags RST RST -j DROP"
 iptables -C $RULE >/dev/null 2>&1 || iptables -A $RULE 2>/dev/null
 
-# GRO would merge received segments before they reach the raw socket, and the
-# merged packet fails the TCP checksum check.
+# gro merges break our checksum
 if command -v ethtool >/dev/null 2>&1; then
     for path in /sys/class/net/*; do
         name=$(basename "$path")

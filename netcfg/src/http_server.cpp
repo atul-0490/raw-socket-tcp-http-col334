@@ -1,6 +1,3 @@
-// http_server.cpp — HTTP/1.1 file server over our TCP (Part D).
-// Usage: run-server [-p PORT] [-d DOCROOT] [--log LOGFILE]   (defaults 8080, ./www)
-
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -48,7 +45,6 @@ std::string content_type(const std::string& path) {
     return "application/octet-stream";
 }
 
-// METHOD SP TARGET SP HTTP/x.y, single spaces, TARGET starting with '/'.
 bool parse_request_line(const std::string& line, std::string& method, std::string& target) {
     size_t a = line.find(' ');
     if (a == std::string::npos) return false;
@@ -60,7 +56,7 @@ bool parse_request_line(const std::string& line, std::string& method, std::strin
     if (method.empty() || target.empty() || target[0] != '/') return false;
     for (char c : method)
         if (c <= 32 || c >= 127) return false;
-    // HTTP/digits.digits
+
     if (version.compare(0, 5, "HTTP/") != 0) return false;
     size_t dot = version.find('.', 5);
     if (dot == std::string::npos || dot == 5 || dot + 1 == version.size()) return false;
@@ -73,9 +69,8 @@ bool has_dotdot_segment(const std::string& path) {
     size_t start = 0;
     for (;;) {
         size_t slash = path.find('/', start);
-        std::string segment = path.substr(start, slash == std::string::npos ? std::string::npos
-                                                                            : slash - start);
-        if (segment == "..") return true;
+        std::string segment = path.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
+        if (segment == "..") return true; // reject a parent segment
         if (slash == std::string::npos) return false;
         start = slash + 1;
     }
@@ -125,7 +120,7 @@ Reply choose_reply(const std::string& request_line, const std::string& docroot, 
     if (has_dotdot_segment(path)) return error_reply(403, "Forbidden");
 
     std::string file = docroot + path;
-    if (file.back() == '/')
+    if (file.back() == '/') // directory maps to index html
         file += "index.html";
     else if (is_directory(file))
         file += "/index.html";
@@ -135,15 +130,13 @@ Reply choose_reply(const std::string& request_line, const std::string& docroot, 
     return r;
 }
 
-// Reads up to the blank line ending the request head. False if the client
-// closed, failed, or did not finish within 10 s.
 bool read_head(TcpConnection& conn, std::string& head) {
     int64_t deadline = now_ms() + HEAD_TIMEOUT_MS;
     uint8_t buf[8192];
     for (;;) {
         if (head.find("\r\n\r\n") != std::string::npos || head.find("\n\n") != std::string::npos)
             return true;
-        if (head.size() > MAX_HEAD) return true;  // answered with 400 below
+        if (head.size() > MAX_HEAD) return true; // oversize head is bad request
         int64_t left = deadline - now_ms();
         if (left <= 0) return false;
         long n = conn.receive(buf, sizeof buf, int(left));
@@ -169,7 +162,7 @@ void serve(TcpConnection& conn, const std::string& docroot) {
     std::string out = "HTTP/1.1 " + std::to_string(r.status) + " " + r.reason + "\r\n" +
                       "Content-Length: " + std::to_string(r.body.size()) + "\r\n" +
                       "Content-Type: " + r.type + "\r\n" + "Connection: close\r\n\r\n";
-    if (!is_head) out += r.body;
+    if (!is_head) out += r.body; // omit body for head
     if (conn.send_all(reinterpret_cast<const uint8_t*>(out.data()), out.size())) conn.close();
 }
 
@@ -178,7 +171,7 @@ int usage() {
     return 2;
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
     int port = 8080;

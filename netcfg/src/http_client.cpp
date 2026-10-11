@@ -1,7 +1,3 @@
-// http_client.cpp — HTTP/1.1 client over our TCP (Part C).
-// Usage: run-client URL [-o OUTFILE] [--log LOGFILE]
-// Exit: 0 complete 2xx, 1 complete other status, 2 anything else.
-
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -21,9 +17,9 @@ namespace {
 constexpr int READ_TIMEOUT_MS = 10000;
 
 struct Url {
-    std::string authority;  // HOST[:PORT] exactly as written, for the Host header
+    std::string authority;
     std::string host;
-    std::string path;       // request target, query included
+    std::string path;
     uint16_t port = 80;
 };
 
@@ -37,8 +33,8 @@ bool parse_url(const std::string& text, Url& url) {
     size_t slash = rest.find('/');
     url.authority = rest.substr(0, slash);
     url.path = slash == std::string::npos ? "/" : rest.substr(slash);
-    size_t hash = url.path.find('#');  // fragments are never sent
-    if (hash != std::string::npos) url.path.erase(hash);
+    size_t hash = url.path.find('#');
+    if (hash != std::string::npos) url.path.erase(hash); // fragment is never sent
 
     if (url.authority.empty() || url.authority.find_first_of("?#@ \t") != std::string::npos)
         return false;
@@ -80,14 +76,12 @@ std::string trim(const std::string& s) {
     return s.substr(b, e - b + 1);
 }
 
-// Buffered reading from the connection.
 class Reader {
 public:
     explicit Reader(TcpConnection& conn) : conn_(conn) {}
 
     bool closed_cleanly() const { return eof_; }
 
-    // A line without its CRLF (or LF). False if the stream ended first.
     bool line(std::string& out) {
         for (;;) {
             size_t nl = buf_.find('\n', pos_);
@@ -109,7 +103,6 @@ public:
         return true;
     }
 
-    // Everything until the peer closes. True only if it ended with FIN.
     bool rest(std::string& out) {
         for (;;) {
             out.append(buf_, pos_, std::string::npos);
@@ -147,7 +140,7 @@ private:
 struct Response {
     int status = 0;
     std::string status_line;
-    std::vector<std::pair<std::string, std::string>> headers;  // names lower-cased
+    std::vector<std::pair<std::string, std::string>> headers;
 
     const std::string* header(const std::string& name) const {
         for (const auto& h : headers)
@@ -160,7 +153,7 @@ bool read_head(Reader& in, Response& r) {
     for (;;) {
         r.headers.clear();
         if (!in.line(r.status_line)) return false;
-        // "HTTP/x.y SSS reason"
+
         if (r.status_line.compare(0, 5, "HTTP/") != 0) return false;
         size_t sp = r.status_line.find(' ');
         if (sp == std::string::npos || r.status_line.size() < sp + 4) return false;
@@ -176,8 +169,8 @@ bool read_head(Reader& in, Response& r) {
             if (colon == std::string::npos) continue;
             r.headers.emplace_back(lower(trim(line.substr(0, colon))), trim(line.substr(colon + 1)));
         }
-        // Skip interim responses such as 100 Continue.
-        if (r.status >= 100 && r.status < 200 && r.status != 101) continue;
+
+        if (r.status >= 100 && r.status < 200 && r.status != 101) continue; // skip interim continue replies
         return true;
     }
 }
@@ -186,24 +179,21 @@ bool read_chunked(Reader& in, std::string& body) {
     std::string line;
     for (;;) {
         if (!in.line(line)) return false;
-        size_t end = line.find_first_of("; \t");  // drop chunk extensions
+        size_t end = line.find_first_of("; \t"); // ignore chunk extension text
         std::string hex = line.substr(0, end);
         if (hex.empty()) return false;
         size_t size = 0;
         for (char c : hex) {
             if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
             if (size > (SIZE_MAX >> 4)) return false;
-            size = size * 16 + size_t(std::isdigit(static_cast<unsigned char>(c))
-                                          ? c - '0'
-                                          : std::tolower(static_cast<unsigned char>(c)) - 'a' + 10);
+            size = size * 16 + size_t(std::isdigit(static_cast<unsigned char>(c)) ? c - '0' : std::tolower(static_cast<unsigned char>(c)) - 'a' + 10);
         }
         if (size == 0) break;
         if (!in.exact(size, body)) return false;
         if (!in.line(line) || !line.empty()) return false;
     }
-    // Trailers end with an empty line. The body is already complete, so a
-    // stream that ends here is accepted.
-    while (in.line(line) && !line.empty()) {
+
+    while (in.line(line) && !line.empty()) { // trailers end on blank line
     }
     return true;
 }
@@ -234,7 +224,7 @@ int usage() {
     return 2;
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
     std::string url_text, out_path, log_path;
@@ -272,8 +262,7 @@ int main(int argc, char** argv) {
     auto conn = std::make_unique<TcpConnection>(sock, log);
 
     if (!conn->connect(ip, url.port)) {
-        fprintf(stderr, "%s\n", conn->error() == TcpError::Refused ? "connection refused"
-                                                                   : "connection timed out");
+        fprintf(stderr, "%s\n", conn->error() == TcpError::Refused ? "connection refused" : "connection timed out");
         return 2;
     }
 
@@ -311,5 +300,5 @@ int main(int argc, char** argv) {
         fprintf(stderr, "incomplete response\n");
         return 2;
     }
-    return (response.status >= 200 && response.status < 300) ? 0 : 1;
+    return (response.status >= 200 && response.status < 300) ? 0 : 1; // zero only for success
 }

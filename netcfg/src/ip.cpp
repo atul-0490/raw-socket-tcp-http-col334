@@ -22,14 +22,13 @@ static uint32_t get32(const uint8_t* p) {
     return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
 }
 
-void build_ipv4_header(uint8_t* out, uint32_t src, uint32_t dst, uint16_t id,
-                       uint8_t protocol, size_t payload_len) {
-    out[0] = 0x45;  // version 4, IHL 5 words
-    out[1] = 0;     // DSCP/ECN
+void build_ipv4_header(uint8_t* out, uint32_t src, uint32_t dst, uint16_t id, uint8_t protocol, size_t payload_len) {
+    out[0] = 0x45; // version four no options
+    out[1] = 0;
     put16(out + 2, uint16_t(IPV4_HEADER_LEN + payload_len));
     put16(out + 4, id);
-    put16(out + 6, 0x4000);  // DF, offset 0
-    out[8] = 64;             // TTL
+    put16(out + 6, 0x4000); // dont fragment offset zero
+    out[8] = 64; // time to live value
     out[9] = protocol;
     put16(out + 10, 0);
     put32(out + 12, src);
@@ -46,7 +45,7 @@ bool parse_ipv4_header(const uint8_t* packet, size_t len, Ipv4Info& info) {
     if (total_len < header_len || total_len > len) return false;
     if (internet_checksum(packet, header_len) != 0) return false;
     uint16_t frag = get16(packet + 6);
-    if ((frag & 0x2000) || (frag & 0x1FFF)) return false;  // MF or non-zero offset
+    if ((frag & 0x2000) || (frag & 0x1FFF)) return false; // drop any fragmented packet
 
     info.src = get32(packet + 12);
     info.dst = get32(packet + 16);
@@ -59,8 +58,7 @@ bool parse_ipv4_header(const uint8_t* packet, size_t len, Ipv4Info& info) {
 }
 
 std::string ipv4_to_string(uint32_t ip) {
-    return std::to_string(ip >> 24) + "." + std::to_string((ip >> 16) & 0xFF) + "." +
-           std::to_string((ip >> 8) & 0xFF) + "." + std::to_string(ip & 0xFF);
+    return std::to_string(ip >> 24) + "." + std::to_string((ip >> 16) & 0xFF) + "." + std::to_string((ip >> 8) & 0xFF) + "." + std::to_string(ip & 0xFF);
 }
 
 bool ipv4_from_string(const std::string& text, uint32_t& ip) {
