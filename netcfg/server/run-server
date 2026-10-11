@@ -12,7 +12,7 @@ done
 # The kernel has no listening socket on PORT, so it would answer every SYN
 # with a RST. Drop the kernel's RSTs from that port; our stack never sends RST.
 RULE="OUTPUT -p tcp --sport $PORT --tcp-flags RST RST -j DROP"
-iptables -C $RULE 2>/dev/null || iptables -A $RULE 2>/dev/null
+iptables -C $RULE >/dev/null 2>&1 || iptables -A $RULE 2>/dev/null
 
 # GRO would merge received segments before they reach the raw socket, and the
 # merged packet fails the TCP checksum check.
