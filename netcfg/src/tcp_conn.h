@@ -58,8 +58,7 @@ private:
     bool belongs(const Packet& packet) const;
     void step(int64_t deadline);
 
-    void sendSegment(uint8_t flags, uint32_t sequence, const uint8_t* payload, size_t length,
-                      bool withMss);
+    void sendSegment(uint8_t flags, uint32_t sequence, const uint8_t* payload, size_t length, bool withMss);
     void sendAck();
     void sendSynAck();
     void sendData(uint32_t sequence, size_t length, bool includeFin);
