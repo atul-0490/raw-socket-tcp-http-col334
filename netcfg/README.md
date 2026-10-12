@@ -4,8 +4,8 @@ TCP/IPv4 over raw sockets, with an HTTP/1.1 client and server built on top of it
 
 ## Team
 
-| Name | Entry number |
-|---|---|
+| Name |
+|---|
 | Aarohi Yadav |
 | Atul Kumar |
 
@@ -20,7 +20,6 @@ Run `make` in the top-level directory (no Internet access needed):
 
 ```
 make            # builds build/http_client and build/http_server
-make test       # builds and runs the checksum and header tests in tests/
 make clean      # removes build/
 ```
 
@@ -43,7 +42,6 @@ src/        checksum, ip, tcp_segment            Internet checksum, IPv4 and TCP
                                                  transfer, Reno congestion control, teardown
             pktlog                               --log packet log
             http_client.cpp, http_server.cpp     HTTP client (Part C) and server (Part D)
-tests/      test_checksum.cpp                    unit tests for checksums and headers
 ```
 
 ## Network configuration
