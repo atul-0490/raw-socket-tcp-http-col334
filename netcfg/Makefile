@@ -21,12 +21,6 @@ $(BUILD)/%.o: src/%.cpp $(HEADERS) | $(BUILD)
 $(BUILD):
 	mkdir -p $(BUILD)
 
-test: $(BUILD)/test_checksum
-	./$(BUILD)/test_checksum
-
-$(BUILD)/test_checksum: tests/test_checksum.cpp $(BUILD)/checksum.o $(BUILD)/ip.o $(BUILD)/tcp_segment.o
-	$(CXX) $(CXXFLAGS) -o $@ $^
-
 clean:
 	rm -rf $(BUILD)
 

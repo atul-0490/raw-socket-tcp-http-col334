@@ -9,68 +9,68 @@
 #include <unistd.h>
 
 RawSocket::RawSocket() {
-    fd_ = socket(AF_INET, SOCK_RAW, IPPROTO_TCP);
-    if (fd_ < 0) {
+    socketFd = socket(AF_INET, SOCK_RAW, IPPROTO_TCP);
+    if (socketFd < 0) {
         perror("socket(SOCK_RAW)");
         return;
     }
-    int on = 1; // we supply the ip header
-    if (setsockopt(fd_, IPPROTO_IP, IP_HDRINCL, &on, sizeof on) < 0) {
+    int includeHeader = 1; // we supply the ip header
+    if (setsockopt(socketFd, IPPROTO_IP, IP_HDRINCL, &includeHeader, sizeof includeHeader) < 0) {
         perror("setsockopt(IP_HDRINCL)");
-        close(fd_);
-        fd_ = -1;
+        close(socketFd);
+        socketFd = -1;
         return;
     }
 
-    int size = 8 * 1024 * 1024; // big buffer needs root force
-    if (setsockopt(fd_, SOL_SOCKET, SO_RCVBUFFORCE, &size, sizeof size) < 0)
-        setsockopt(fd_, SOL_SOCKET, SO_RCVBUF, &size, sizeof size);
+    int bufferBytes = 8 * 1024 * 1024; // big buffer needs root force
+    if (setsockopt(socketFd, SOL_SOCKET, SO_RCVBUFFORCE, &bufferBytes, sizeof bufferBytes) < 0)
+        setsockopt(socketFd, SOL_SOCKET, SO_RCVBUF, &bufferBytes, sizeof bufferBytes);
 }
 
 RawSocket::~RawSocket() {
-    if (fd_ >= 0) close(fd_);
+    if (socketFd >= 0) close(socketFd);
 }
 
-bool RawSocket::send(const uint8_t* packet, size_t len, uint32_t dst_ip) {
-    sockaddr_in to{};
-    to.sin_family = AF_INET;
-    to.sin_addr.s_addr = htonl(dst_ip);
+bool RawSocket::send(const uint8_t* packet, size_t length, uint32_t destinationIp) {
+    sockaddr_in destination{};
+    destination.sin_family = AF_INET;
+    destination.sin_addr.s_addr = htonl(destinationIp);
     for (;;) {
-        ssize_t n = sendto(fd_, packet, len, 0, reinterpret_cast<sockaddr*>(&to), sizeof to);
-        if (n == ssize_t(len)) return true;
-        if (n < 0 && errno == EINTR) continue;
+        ssize_t bytesSent = sendto(socketFd, packet, length, 0, reinterpret_cast<sockaddr*>(&destination), sizeof destination);
+        if (bytesSent == ssize_t(length)) return true;
+        if (bytesSent < 0 && errno == EINTR) continue;
         return false; // retransmit covers a lost send
     }
 }
 
-ssize_t RawSocket::receive(uint8_t* buf, size_t cap, int timeout_ms) {
-    pollfd pfd{fd_, POLLIN, 0};
-    int r = poll(&pfd, 1, timeout_ms < 0 ? 0 : timeout_ms);
-    if (r < 0) return errno == EINTR ? 0 : -1;
-    if (r == 0) return 0;
+ssize_t RawSocket::receive(uint8_t* buffer, size_t capacity, int timeoutMs) {
+    pollfd pollState{socketFd, POLLIN, 0};
+    int pollResult = poll(&pollState, 1, timeoutMs < 0 ? 0 : timeoutMs);
+    if (pollResult < 0) return errno == EINTR ? 0 : -1;
+    if (pollResult == 0) return 0;
     for (;;) {
-        ssize_t n = recv(fd_, buf, cap, 0);
-        if (n >= 0) return n;
+        ssize_t bytesRead = recv(socketFd, buffer, capacity, 0);
+        if (bytesRead >= 0) return bytesRead;
         if (errno == EINTR) continue;
         if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
         return -1;
     }
 }
 
-uint32_t local_address_for(uint32_t dst_ip) { // local address without sending
-    int fd = socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) return 0;
-    sockaddr_in to{};
-    to.sin_family = AF_INET;
-    to.sin_port = htons(9);
-    to.sin_addr.s_addr = htonl(dst_ip);
+uint32_t localAddressFor(uint32_t destinationIp) {
+    int probe = socket(AF_INET, SOCK_DGRAM, 0);
+    if (probe < 0) return 0;
+    sockaddr_in destination{};
+    destination.sin_family = AF_INET;
+    destination.sin_port = htons(9);
+    destination.sin_addr.s_addr = htonl(destinationIp);
     uint32_t result = 0;
-    if (connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof to) == 0) {
-        sockaddr_in local{};
-        socklen_t len = sizeof local;
-        if (getsockname(fd, reinterpret_cast<sockaddr*>(&local), &len) == 0)
-            result = ntohl(local.sin_addr.s_addr);
+    if (connect(probe, reinterpret_cast<sockaddr*>(&destination), sizeof destination) == 0) {
+        sockaddr_in localName{};
+        socklen_t nameLength = sizeof localName;
+        if (getsockname(probe, reinterpret_cast<sockaddr*>(&localName), &nameLength) == 0)
+            result = ntohl(localName.sin_addr.s_addr);
     }
-    close(fd);
+    close(probe);
     return result;
 }

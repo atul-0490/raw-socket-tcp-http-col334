@@ -3,25 +3,25 @@
 #include <cstddef>
 #include <cstdint>
 
-constexpr size_t TCP_HEADER_LEN = 20;
-constexpr size_t TCP_MSS_OPTION_LEN = 4;
-constexpr uint16_t OUR_MSS = 1460;
-constexpr uint16_t OUR_WINDOW = 65535;
+constexpr size_t tcpHeaderLen = 20;
+constexpr size_t tcpMssOptionLen = 4;
+constexpr uint16_t ourMss = 1460;
+constexpr uint16_t ourWindow = 65535;
 
-enum TcpFlag : uint8_t {TCP_FIN = 0x01,TCP_SYN = 0x02,TCP_RST = 0x04,TCP_PSH = 0x08,TCP_ACK = 0x10,};
+enum TcpFlag : uint8_t {tcpFin = 0x01,tcpSyn = 0x02,tcpRst = 0x04,tcpPsh = 0x08,tcpAck = 0x10,};
 
 struct TcpInfo {
-    uint16_t src_port = 0;
-    uint16_t dst_port = 0;
+    uint16_t srcPort = 0;
+    uint16_t dstPort = 0;
     uint32_t seq = 0;
     uint32_t ack = 0;
     uint8_t flags = 0;
     uint16_t window = 0;
     int mss = -1; // negative means option absent
     const uint8_t* payload = nullptr;
-    size_t payload_len = 0;
+    size_t payloadLen = 0;
 };
 
-size_t build_tcp_segment(uint8_t* out, uint32_t src_ip, uint32_t dst_ip, const TcpInfo& t); // header payload and checksum
+size_t buildTcpSegment(uint8_t* out, uint32_t sourceIp, uint32_t destinationIp, const TcpInfo& info);
 
-bool parse_tcp_segment(const uint8_t* segment, size_t len, uint32_t src_ip, uint32_t dst_ip, TcpInfo& t); // fail on a bad checksum
+bool parseTcpSegment(const uint8_t* segment, size_t length, uint32_t sourceIp, uint32_t destinationIp, TcpInfo& info); // fail on a bad checksum

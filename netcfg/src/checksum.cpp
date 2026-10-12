@@ -1,32 +1,32 @@
 #include "checksum.h"
 
-uint32_t checksum_add(const uint8_t* data, size_t len, uint32_t sum) {
-    size_t i = 0;
-    for (; i + 1 < len; i += 2) {
-        sum += (uint32_t(data[i]) << 8) | data[i + 1];
+uint32_t checksumAdd(const uint8_t* data, size_t length, uint32_t sum) {
+    size_t index = 0;
+    for (; index + 1 < length; index += 2) {
+        sum += (uint32_t(data[index]) << 8) | data[index + 1];
 
         if (sum & 0x80000000u) sum = (sum & 0xFFFF) + (sum >> 16); // fold early to avoid overflow
     }
-    if (i < len) sum += uint32_t(data[i]) << 8; // odd byte pads high
+    if (index < length) sum += uint32_t(data[index]) << 8; // odd byte pads high
     return sum;
 }
 
-uint16_t checksum_finish(uint32_t sum) {
+uint16_t checksumFinish(uint32_t sum) {
     while (sum >> 16) sum = (sum & 0xFFFF) + (sum >> 16);
     return uint16_t(~sum & 0xFFFF);
 }
 
-uint16_t internet_checksum(const uint8_t* data, size_t len) {
-    return checksum_finish(checksum_add(data, len, 0));
+uint16_t internetChecksum(const uint8_t* data, size_t length) {
+    return checksumFinish(checksumAdd(data, length, 0));
 }
 
-uint16_t tcp_checksum(uint32_t src_ip, uint32_t dst_ip, const uint8_t* segment, size_t len) {
-    uint8_t pseudo[12] = {
-        uint8_t(src_ip >> 24), uint8_t(src_ip >> 16), uint8_t(src_ip >> 8), uint8_t(src_ip),
-        uint8_t(dst_ip >> 24), uint8_t(dst_ip >> 16), uint8_t(dst_ip >> 8), uint8_t(dst_ip),
-        0, 6, uint8_t(len >> 8), uint8_t(len),
+uint16_t tcpChecksum(uint32_t sourceIp, uint32_t destinationIp, const uint8_t* segment, size_t length) {
+    uint8_t pseudoHeader[12] = {
+        uint8_t(sourceIp >> 24), uint8_t(sourceIp >> 16), uint8_t(sourceIp >> 8), uint8_t(sourceIp),
+        uint8_t(destinationIp >> 24), uint8_t(destinationIp >> 16), uint8_t(destinationIp >> 8), uint8_t(destinationIp),
+        0, 6, uint8_t(length >> 8), uint8_t(length),
     };
-    uint32_t sum = checksum_add(pseudo, sizeof pseudo, 0);
-    sum = checksum_add(segment, len, sum);
-    return checksum_finish(sum);
+    uint32_t sum = checksumAdd(pseudoHeader, sizeof pseudoHeader, 0);
+    sum = checksumAdd(segment, length, sum);
+    return checksumFinish(sum);
 }

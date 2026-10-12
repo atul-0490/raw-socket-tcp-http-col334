@@ -32,20 +32,20 @@ enum class TcpError {
 
 class TcpConnection {
 public:
-    TcpConnection(RawSocket& sock, PacketLog& log);
+    TcpConnection(RawSocket& socket, PacketLog& log);
 
-    bool connect(uint32_t remote_ip, uint16_t remote_port); // active open on random port
+    bool connect(uint32_t remoteIp, uint16_t remotePort); // active open on random port
 
-    bool accept(uint16_t local_port); // block until a syn arrives
+    bool accept(uint16_t localPort); // block until a syn arrives
 
-    bool send_all(const uint8_t* data, size_t len); // returns after everything is acked
+    bool sendAll(const uint8_t* data, size_t length); // returns after everything is acked
 
-    long receive(uint8_t* buf, size_t cap, int timeout_ms); // zero means the peer closed
+    long receive(uint8_t* buffer, size_t capacity, int timeoutMs); // zero means the peer closed
 
-    void close(); // send fin then stop waiting
+    void close();
 
-    TcpError error() const { return error_; }
-    TcpState state() const { return state_; }
+    TcpError error() const { return err; }
+    TcpState state() const { return connState; }
 
 private:
     struct Packet {
@@ -54,68 +54,68 @@ private:
     };
 
     void reset();
-    bool next_packet(int timeout_ms, Packet& p);
-    bool belongs(const Packet& p) const;
+    bool nextPacket(int timeoutMs, Packet& packet);
+    bool belongs(const Packet& packet) const;
     void step(int64_t deadline);
 
-    void send_segment(uint8_t flags, uint32_t seq, const uint8_t* payload, size_t len,
-                      bool with_mss);
-    void send_ack();
-    void send_syn_ack();
-    void send_data(uint32_t seq, size_t len, bool fin);
-    void retransmit_first();
+    void sendSegment(uint8_t flags, uint32_t sequence, const uint8_t* payload, size_t length,
+                      bool withMss);
+    void sendAck();
+    void sendSynAck();
+    void sendData(uint32_t sequence, size_t length, bool includeFin);
+    void retransmitFirst();
     void output();
-    void on_timeout();
-    void established(const TcpInfo& t, int64_t first_send, bool retransmitted);
+    void onTimeout();
+    void established(const TcpInfo& segment, int64_t firstSend, bool retransmitted);
 
-    void handle_segment(const TcpInfo& t);
-    void handle_ack(const TcpInfo& t);
-    void new_ack(uint32_t ack);
-    void duplicate_ack();
-    void handle_data(const TcpInfo& t);
-    void drain_out_of_order();
-    void peer_fin_reached();
-    void rtt_sample(int64_t ms);
-    void fail(TcpError e);
+    void handleSegment(const TcpInfo& segment);
+    void handleAck(const TcpInfo& segment);
+    void newAck(uint32_t ack);
+    void duplicateAck();
+    void handleData(const TcpInfo& segment);
+    void drainOutOfOrder();
+    void peerFinReached();
+    void rttSample(int64_t elapsedMs);
+    void fail(TcpError failure);
 
-    uint32_t data_end() const { return send_seq_ + uint32_t(send_len_); }
+    uint32_t dataEnd() const { return sendSeq + uint32_t(sendLen); }
 
-    RawSocket& sock_;
-    PacketLog& log_;
-    uint8_t rx_[65536];
+    RawSocket& socket;
+    PacketLog& log;
+    uint8_t receiveBuffer[65536];
 
-    TcpState state_ = TcpState::Closed;
-    TcpError error_ = TcpError::None;
-    uint32_t local_ip_ = 0, remote_ip_ = 0;
-    uint16_t local_port_ = 0, remote_port_ = 0;
-    uint16_t ip_id_ = 0;
+    TcpState connState = TcpState::Closed;
+    TcpError err = TcpError::None;
+    uint32_t localIp = 0, remoteIp = 0;
+    uint16_t localPort = 0, remotePort = 0;
+    uint16_t packetId = 0;
 
-    uint32_t iss_ = 0, snd_una_ = 0, snd_nxt_ = 0, snd_max_ = 0;
-    uint32_t snd_wnd_ = 0, snd_wl1_ = 0, snd_wl2_ = 0;
-    uint32_t mss_ = 536;
-    const uint8_t* send_buf_ = nullptr;
-    size_t send_len_ = 0;
-    uint32_t send_seq_ = 0;
-    bool fin_pending_ = false, fin_sent_ = false, fin_acked_ = false;
-    uint32_t fin_seq_ = 0;
-    int64_t last_progress_ = 0;
+    uint32_t initialSendSeq = 0, unackedSeq = 0, nextSendSeq = 0, highestSentSeq = 0;
+    uint32_t peerWindow = 0, wndSeq = 0, wndAck = 0;
+    uint32_t mss = 536;
+    const uint8_t* sendBuf = nullptr;
+    size_t sendLen = 0;
+    uint32_t sendSeq = 0;
+    bool finPending = false, finSent = false, finAcked = false;
+    uint32_t finSeq = 0;
+    int64_t lastProgress = 0;
 
-    int64_t rto_ms_ = 1000;
-    int64_t rto_deadline_ = -1; // negative means timer is off
-    bool have_rtt_ = false;
-    double srtt_ = 0, rttvar_ = 0;
-    bool rtt_timing_ = false;
-    uint32_t rtt_seq_ = 0;
-    int64_t rtt_start_ = 0;
+    int64_t rtoMs = 1000;
+    int64_t rtoDeadline = -1; // negative means timer is off
+    bool haveRtt = false;
+    double smoothedRtt = 0, rttVar = 0;
+    bool rttTiming = false;
+    uint32_t rttSeq = 0;
+    int64_t rttStart = 0;
 
-    uint32_t cwnd_ = 0, ssthresh_ = 0, ca_bytes_ = 0;
-    int dupacks_ = 0;
-    bool in_recovery_ = false;
-    uint32_t recover_ = 0;
+    uint32_t congestionWindow = 0, ssThresh = 0, avoidBytes = 0;
+    int dupAcks = 0;
+    bool inRecovery = false;
+    uint32_t recoverySeq = 0;
 
-    uint32_t irs_ = 0, rcv_nxt_ = 0;
-    std::map<uint32_t, std::string> out_of_order_; // stored by offset from irs
-    std::string ready_; // bytes not yet read
-    bool peer_fin_ = false, have_peer_fin_seq_ = false;
-    uint32_t peer_fin_seq_ = 0;
+    uint32_t initialReceiveSeq = 0, nextReceiveSeq = 0;
+    std::map<uint32_t, std::string> outOfOrder; // stored by offset from the initial receive sequence
+    std::string ready;
+    bool peerFin = false, sawFin = false;
+    uint32_t peerFinSeq = 0;
 };

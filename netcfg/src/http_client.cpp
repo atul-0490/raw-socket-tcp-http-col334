@@ -14,7 +14,7 @@
 
 namespace {
 
-constexpr int READ_TIMEOUT_MS = 10000;
+constexpr int readTimeoutMs = 10000;
 
 struct Url {
     std::string authority;
@@ -23,7 +23,7 @@ struct Url {
     uint16_t port = 80;
 };
 
-bool parse_url(const std::string& text, Url& url) {
+bool parseUrl(const std::string& text, Url& url) {
     const std::string scheme = "http://";
     if (text.size() < scheme.size()) return false;
     for (size_t i = 0; i < scheme.size(); ++i)
@@ -44,8 +44,8 @@ bool parse_url(const std::string& text, Url& url) {
     if (colon != std::string::npos) {
         std::string port = url.authority.substr(colon + 1);
         if (port.empty() || port.size() > 5) return false;
-        for (char c : port)
-            if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+        for (char character : port)
+            if (!std::isdigit(static_cast<unsigned char>(character))) return false;
         unsigned long value = std::stoul(port);
         if (value == 0 || value > 65535) return false;
         url.port = uint16_t(value);
@@ -54,7 +54,7 @@ bool parse_url(const std::string& text, Url& url) {
 }
 
 bool resolve(const std::string& host, uint32_t& ip) {
-    if (ipv4_from_string(host, ip)) return true;
+    if (ipv4FromString(host, ip)) return true;
     addrinfo hints{};
     hints.ai_family = AF_INET;
     addrinfo* result = nullptr;
@@ -64,159 +64,161 @@ bool resolve(const std::string& host, uint32_t& ip) {
     return true;
 }
 
-std::string lower(std::string s) {
-    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
-    return s;
+std::string lower(std::string text) {
+    for (char& character : text) character = char(std::tolower(static_cast<unsigned char>(character)));
+    return text;
 }
 
-std::string trim(const std::string& s) {
-    size_t b = s.find_first_not_of(" \t");
-    if (b == std::string::npos) return "";
-    size_t e = s.find_last_not_of(" \t");
-    return s.substr(b, e - b + 1);
+std::string trim(const std::string& text) {
+    size_t start = text.find_first_not_of(" \t");
+    if (start == std::string::npos) return "";
+    size_t finish = text.find_last_not_of(" \t");
+    return text.substr(start, finish - start + 1);
 }
 
 class Reader {
 public:
-    explicit Reader(TcpConnection& conn) : conn_(conn) {}
+    explicit Reader(TcpConnection& connection) : connection(connection) {}
 
-    bool closed_cleanly() const { return eof_; }
+    bool closedCleanly() const { return eof; }
 
     bool line(std::string& out) {
         for (;;) {
-            size_t nl = buf_.find('\n', pos_);
-            if (nl != std::string::npos) {
-                size_t end = (nl > pos_ && buf_[nl - 1] == '\r') ? nl - 1 : nl;
-                out.assign(buf_, pos_, end - pos_);
-                pos_ = nl + 1;
+            size_t newlineAt = buffer.find('\n', position);
+            if (newlineAt != std::string::npos) {
+                size_t end = (newlineAt > position && buffer[newlineAt - 1] == '\r') ? newlineAt - 1 : newlineAt;
+                out.assign(buffer, position, end - position);
+                position = newlineAt + 1;
                 return true;
             }
             if (!fill()) return false;
         }
     }
 
-    bool exact(size_t n, std::string& out) {
-        while (buf_.size() - pos_ < n)
+    bool exact(size_t count, std::string& out) {
+        while (buffer.size() - position < count)
             if (!fill()) return false;
-        out.append(buf_, pos_, n);
-        pos_ += n;
+        out.append(buffer, position, count);
+        position += count;
         return true;
     }
 
     bool rest(std::string& out) {
         for (;;) {
-            out.append(buf_, pos_, std::string::npos);
-            pos_ = buf_.size();
-            if (!fill()) return eof_;
+            out.append(buffer, position, std::string::npos);
+            position = buffer.size();
+            if (!fill()) return eof;
         }
     }
 
 private:
     bool fill() {
-        if (eof_ || failed_) return false;
-        if (pos_ > (1u << 20)) {
-            buf_.erase(0, pos_);
-            pos_ = 0;
+        if (eof || failed) return false;
+        if (position > (1u << 20)) {
+            buffer.erase(0, position);
+            position = 0;
         }
-        uint8_t tmp[65536];
-        long n = conn_.receive(tmp, sizeof tmp, READ_TIMEOUT_MS);
-        if (n > 0) {
-            buf_.append(reinterpret_cast<char*>(tmp), size_t(n));
+        uint8_t chunk[65536];
+        long bytesRead = connection.receive(chunk, sizeof chunk, readTimeoutMs);
+        if (bytesRead > 0) {
+            buffer.append(reinterpret_cast<char*>(chunk), size_t(bytesRead));
             return true;
         }
-        if (n == 0)
-            eof_ = true;
+        if (bytesRead == 0)
+            eof = true;
         else
-            failed_ = true;
+            failed = true;
         return false;
     }
 
-    TcpConnection& conn_;
-    std::string buf_;
-    size_t pos_ = 0;
-    bool eof_ = false, failed_ = false;
+    TcpConnection& connection;
+    std::string buffer;
+    size_t position = 0;
+    bool eof = false, failed = false;
 };
 
 struct Response {
     int status = 0;
-    std::string status_line;
+    std::string statusLine;
     std::vector<std::pair<std::string, std::string>> headers;
 
     const std::string* header(const std::string& name) const {
-        for (const auto& h : headers)
-            if (h.first == name) return &h.second;
+        for (const auto& field : headers)
+            if (field.first == name) return &field.second;
         return nullptr;
     }
 };
 
-bool read_head(Reader& in, Response& r) {
+bool readHead(Reader& reader, Response& response) {
     for (;;) {
-        r.headers.clear();
-        if (!in.line(r.status_line)) return false;
+        response.headers.clear();
+        if (!reader.line(response.statusLine)) return false;
 
-        if (r.status_line.compare(0, 5, "HTTP/") != 0) return false;
-        size_t sp = r.status_line.find(' ');
-        if (sp == std::string::npos || r.status_line.size() < sp + 4) return false;
-        for (size_t i = sp + 1; i < sp + 4; ++i)
-            if (!std::isdigit(static_cast<unsigned char>(r.status_line[i]))) return false;
-        r.status = std::stoi(r.status_line.substr(sp + 1, 3));
+        if (response.statusLine.compare(0, 5, "HTTP/") != 0) return false;
+        size_t spaceAt = response.statusLine.find(' ');
+        if (spaceAt == std::string::npos || response.statusLine.size() < spaceAt + 4) return false;
+        for (size_t index = spaceAt + 1; index < spaceAt + 4; ++index)
+            if (!std::isdigit(static_cast<unsigned char>(response.statusLine[index]))) return false;
+        response.status = std::stoi(response.statusLine.substr(spaceAt + 1, 3));
 
         std::string line;
         for (;;) {
-            if (!in.line(line)) return false;
+            if (!reader.line(line)) return false;
             if (line.empty()) break;
             size_t colon = line.find(':');
             if (colon == std::string::npos) continue;
-            r.headers.emplace_back(lower(trim(line.substr(0, colon))), trim(line.substr(colon + 1)));
+            response.headers.emplace_back(lower(trim(line.substr(0, colon))), trim(line.substr(colon + 1)));
         }
 
-        if (r.status >= 100 && r.status < 200 && r.status != 101) continue; // skip interim continue replies
+        if (response.status >= 100 && response.status < 200 && response.status != 101) continue; // skip interim continue replies
         return true;
     }
 }
 
-bool read_chunked(Reader& in, std::string& body) {
+bool readChunked(Reader& reader, std::string& body) {
     std::string line;
     for (;;) {
-        if (!in.line(line)) return false;
+        if (!reader.line(line)) return false;
         size_t end = line.find_first_of("; \t"); // ignore chunk extension text
         std::string hex = line.substr(0, end);
         if (hex.empty()) return false;
         size_t size = 0;
-        for (char c : hex) {
-            if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+        for (char digit : hex) {
+            if (!std::isxdigit(static_cast<unsigned char>(digit))) return false;
             if (size > (SIZE_MAX >> 4)) return false;
-            size = size * 16 + size_t(std::isdigit(static_cast<unsigned char>(c)) ? c - '0' : std::tolower(static_cast<unsigned char>(c)) - 'a' + 10);
+            size = size * 16 + size_t(std::isdigit(static_cast<unsigned char>(digit)) ? digit - '0' : std::tolower(static_cast<unsigned char>(digit)) - 'a' + 10);
         }
         if (size == 0) break;
-        if (!in.exact(size, body)) return false;
-        if (!in.line(line) || !line.empty()) return false;
+        if (!reader.exact(size, body)) return false;
+        if (!reader.line(line) || !line.empty()) return false;
     }
 
-    while (in.line(line) && !line.empty()) { // trailers end on blank line
+    for (;;) {
+        if (!reader.line(line)) return reader.closedCleanly();
+        if (line.empty()) return true; // trailers end on blank line
     }
-    return true;
 }
 
-bool read_body(Reader& in, const Response& r, std::string& body) {
-    if ((r.status >= 100 && r.status < 200) || r.status == 204 || r.status == 304) return true;
-    if (const std::string* te = r.header("transfer-encoding")) {
-        std::string codings = lower(*te);
+bool readBody(Reader& reader, const Response& response, std::string& body) {
+    if ((response.status >= 100 && response.status < 200) || response.status == 204 || response.status == 304) return true;
+    if (const std::string* transferEncoding = response.header("transfer-encoding")) {
+        std::string codings = lower(*transferEncoding);
         size_t comma = codings.rfind(',');
         std::string last = trim(comma == std::string::npos ? codings : codings.substr(comma + 1));
-        if (last == "chunked") return read_chunked(in, body);
-        return in.rest(body);
+        if (last == "chunked") return readChunked(reader, body);
+        return reader.rest(body);
     }
-    if (const std::string* cl = r.header("content-length")) {
-        if (cl->empty()) return false;
-        size_t len = 0;
-        for (char c : *cl) {
-            if (!std::isdigit(static_cast<unsigned char>(c))) return false;
-            len = len * 10 + size_t(c - '0');
+    if (const std::string* contentLength = response.header("content-length")) {
+        if (contentLength->empty()) return false;
+        size_t length = 0;
+        for (char digit : *contentLength) {
+            if (!std::isdigit(static_cast<unsigned char>(digit))) return false;
+            if (length > (SIZE_MAX - 9) / 10) return false;
+            length = length * 10 + size_t(digit - '0');
         }
-        return in.exact(len, body);
+        return reader.exact(length, body);
     }
-    return in.rest(body);
+    return reader.rest(body);
 }
 
 int usage() {
@@ -227,23 +229,23 @@ int usage() {
 }
 
 int main(int argc, char** argv) {
-    std::string url_text, out_path, log_path;
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg == "-o" && i + 1 < argc)
-            out_path = argv[++i];
-        else if (arg == "--log" && i + 1 < argc)
-            log_path = argv[++i];
-        else if (url_text.empty() && !arg.empty() && arg[0] != '-')
-            url_text = arg;
+    std::string urlText, outPath, logPath;
+    for (int index = 1; index < argc; ++index) {
+        std::string arg = argv[index];
+        if (arg == "-o" && index + 1 < argc)
+            outPath = argv[++index];
+        else if (arg == "--log" && index + 1 < argc)
+            logPath = argv[++index];
+        else if (urlText.empty() && !arg.empty() && arg[0] != '-')
+            urlText = arg;
         else
             return usage();
     }
-    if (url_text.empty()) return usage();
+    if (urlText.empty()) return usage();
 
     Url url;
-    if (!parse_url(url_text, url)) {
-        fprintf(stderr, "invalid URL: %s\n", url_text.c_str());
+    if (!parseUrl(urlText, url)) {
+        fprintf(stderr, "invalid URL: %s\n", urlText.c_str());
         return 2;
     }
     uint32_t ip = 0;
@@ -253,48 +255,52 @@ int main(int argc, char** argv) {
     }
 
     PacketLog log;
-    if (!log.open(log_path)) {
-        perror(log_path.c_str());
+    if (!log.open(logPath)) {
+        perror(logPath.c_str());
         return 2;
     }
-    RawSocket sock;
-    if (!sock.ok()) return 2;
-    auto conn = std::make_unique<TcpConnection>(sock, log);
+    RawSocket socket;
+    if (!socket.ok()) return 2;
+    auto connection = std::make_unique<TcpConnection>(socket, log);
 
-    if (!conn->connect(ip, url.port)) {
-        fprintf(stderr, "%s\n", conn->error() == TcpError::Refused ? "connection refused" : "connection timed out");
+    if (!connection->connect(ip, url.port)) {
+        fprintf(stderr, "%s\n", connection->error() == TcpError::Refused ? "connection refused" : "connection timed out");
         return 2;
     }
 
     std::string request = "GET " + url.path + " HTTP/1.1\r\n" + "Host: " + url.authority +
                           "\r\n" + "User-Agent: col334-a3\r\n" + "Accept: */*\r\n" +
                           "Connection: close\r\n\r\n";
-    if (!conn->send_all(reinterpret_cast<const uint8_t*>(request.data()), request.size())) {
+    if (!connection->sendAll(reinterpret_cast<const uint8_t*>(request.data()), request.size())) {
         fprintf(stderr, "failed to send request\n");
         return 2;
     }
 
-    Reader in(*conn);
+    Reader reader(*connection);
     Response response;
     std::string body;
-    bool complete = read_head(in, response);
+    bool complete = readHead(reader, response);
     if (complete) {
-        fprintf(stderr, "%s\n", response.status_line.c_str());
-        complete = read_body(in, response, body);
+        fprintf(stderr, "%s\n", response.statusLine.c_str());
+        complete = readBody(reader, response, body);
     }
-    if (complete) conn->close();
+    if (complete) connection->close();
 
     FILE* out = stdout;
-    if (!out_path.empty()) {
-        out = fopen(out_path.c_str(), "wb");
+    if (!outPath.empty()) {
+        out = fopen(outPath.c_str(), "wb");
         if (!out) {
-            perror(out_path.c_str());
+            perror(outPath.c_str());
             return 2;
         }
     }
-    if (!body.empty()) fwrite(body.data(), 1, body.size(), out);
+    bool writeOk = body.empty() || fwrite(body.data(), 1, body.size(), out) == body.size();
     if (out != stdout) fclose(out);
     else fflush(stdout);
+    if (!writeOk) {
+        fprintf(stderr, "failed to write response\n");
+        return 2;
+    }
 
     if (!complete) {
         fprintf(stderr, "incomplete response\n");

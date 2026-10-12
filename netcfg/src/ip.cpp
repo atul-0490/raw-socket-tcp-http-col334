@@ -4,66 +4,66 @@
 
 #include "checksum.h"
 
-static void put16(uint8_t* p, uint16_t v) {
-    p[0] = uint8_t(v >> 8);
-    p[1] = uint8_t(v);
+static void put16(uint8_t* bytes, uint16_t value) {
+    bytes[0] = uint8_t(value >> 8);
+    bytes[1] = uint8_t(value);
 }
 
-static void put32(uint8_t* p, uint32_t v) {
-    p[0] = uint8_t(v >> 24);
-    p[1] = uint8_t(v >> 16);
-    p[2] = uint8_t(v >> 8);
-    p[3] = uint8_t(v);
+static void put32(uint8_t* bytes, uint32_t value) {
+    bytes[0] = uint8_t(value >> 24);
+    bytes[1] = uint8_t(value >> 16);
+    bytes[2] = uint8_t(value >> 8);
+    bytes[3] = uint8_t(value);
 }
 
-static uint16_t get16(const uint8_t* p) { return uint16_t((p[0] << 8) | p[1]); }
+static uint16_t get16(const uint8_t* bytes) { return uint16_t((bytes[0] << 8) | bytes[1]); }
 
-static uint32_t get32(const uint8_t* p) {
-    return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
+static uint32_t get32(const uint8_t* bytes) {
+    return (uint32_t(bytes[0]) << 24) | (uint32_t(bytes[1]) << 16) | (uint32_t(bytes[2]) << 8) | bytes[3];
 }
 
-void build_ipv4_header(uint8_t* out, uint32_t src, uint32_t dst, uint16_t id, uint8_t protocol, size_t payload_len) {
+void buildIpv4Header(uint8_t* out, uint32_t source, uint32_t destination, uint16_t identification, uint8_t protocol, size_t payloadLength) {
     out[0] = 0x45; // version four no options
     out[1] = 0;
-    put16(out + 2, uint16_t(IPV4_HEADER_LEN + payload_len));
-    put16(out + 4, id);
+    put16(out + 2, uint16_t(ipv4HeaderLen + payloadLength));
+    put16(out + 4, identification);
     put16(out + 6, 0x4000); // dont fragment offset zero
-    out[8] = 64; // time to live value
+    out[8] = 64;
     out[9] = protocol;
     put16(out + 10, 0);
-    put32(out + 12, src);
-    put32(out + 16, dst);
-    put16(out + 10, internet_checksum(out, IPV4_HEADER_LEN));
+    put32(out + 12, source);
+    put32(out + 16, destination);
+    put16(out + 10, internetChecksum(out, ipv4HeaderLen));
 }
 
-bool parse_ipv4_header(const uint8_t* packet, size_t len, Ipv4Info& info) {
-    if (len < IPV4_HEADER_LEN) return false;
+bool parseIpv4Header(const uint8_t* packet, size_t length, Ipv4Info& info) {
+    if (length < ipv4HeaderLen) return false;
     if ((packet[0] >> 4) != 4) return false;
-    size_t header_len = size_t(packet[0] & 0x0F) * 4;
-    if (header_len < IPV4_HEADER_LEN || header_len > len) return false;
-    size_t total_len = get16(packet + 2);
-    if (total_len < header_len || total_len > len) return false;
-    if (internet_checksum(packet, header_len) != 0) return false;
-    uint16_t frag = get16(packet + 6);
-    if ((frag & 0x2000) || (frag & 0x1FFF)) return false; // drop any fragmented packet
+    size_t headerLength = size_t(packet[0] & 0x0F) * 4;
+    if (headerLength < ipv4HeaderLen || headerLength > length) return false;
+    size_t totalLength = get16(packet + 2);
+    if (totalLength < headerLength || totalLength > length) return false;
+    if (internetChecksum(packet, headerLength) != 0) return false;
+    uint16_t fragmentWord = get16(packet + 6);
+    if ((fragmentWord & 0x2000) || (fragmentWord & 0x1FFF)) return false; // drop any fragmented packet
 
     info.src = get32(packet + 12);
     info.dst = get32(packet + 16);
     info.ttl = packet[8];
     info.id = get16(packet + 4);
     info.protocol = packet[9];
-    info.header_len = header_len;
-    info.total_len = total_len;
+    info.headerLen = headerLength;
+    info.totalLen = totalLength;
     return true;
 }
 
-std::string ipv4_to_string(uint32_t ip) {
+std::string ipv4ToString(uint32_t ip) {
     return std::to_string(ip >> 24) + "." + std::to_string((ip >> 16) & 0xFF) + "." + std::to_string((ip >> 8) & 0xFF) + "." + std::to_string(ip & 0xFF);
 }
 
-bool ipv4_from_string(const std::string& text, uint32_t& ip) {
-    in_addr addr{};
-    if (inet_pton(AF_INET, text.c_str(), &addr) != 1) return false;
-    ip = ntohl(addr.s_addr);
+bool ipv4FromString(const std::string& text, uint32_t& ip) {
+    in_addr address{};
+    if (inet_pton(AF_INET, text.c_str(), &address) != 1) return false;
+    ip = ntohl(address.s_addr);
     return true;
 }

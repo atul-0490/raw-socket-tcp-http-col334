@@ -14,20 +14,20 @@
 
 namespace {
 
-constexpr int HEAD_TIMEOUT_MS = 10000;
-constexpr size_t MAX_HEAD = 64 * 1024;
+constexpr int headTimeoutMs = 10000;
+constexpr size_t maxHead = 64 * 1024;
 
-int64_t now_ms() {
+int64_t nowMs() {
     using namespace std::chrono;
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
-std::string lower(std::string s) {
-    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
-    return s;
+std::string lower(std::string text) {
+    for (char& character : text) character = char(std::tolower(static_cast<unsigned char>(character)));
+    return text;
 }
 
-std::string content_type(const std::string& path) {
+std::string contentType(const std::string& path) {
     size_t slash = path.rfind('/');
     size_t dot = path.rfind('.');
     if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
@@ -45,51 +45,51 @@ std::string content_type(const std::string& path) {
     return "application/octet-stream";
 }
 
-bool parse_request_line(const std::string& line, std::string& method, std::string& target) {
-    size_t a = line.find(' ');
-    if (a == std::string::npos) return false;
-    size_t b = line.find(' ', a + 1);
-    if (b == std::string::npos || line.find(' ', b + 1) != std::string::npos) return false;
-    method = line.substr(0, a);
-    target = line.substr(a + 1, b - a - 1);
-    std::string version = line.substr(b + 1);
+bool parseRequestLine(const std::string& line, std::string& method, std::string& target) {
+    size_t firstSpace = line.find(' ');
+    if (firstSpace == std::string::npos) return false;
+    size_t secondSpace = line.find(' ', firstSpace + 1);
+    if (secondSpace == std::string::npos || line.find(' ', secondSpace + 1) != std::string::npos) return false;
+    method = line.substr(0, firstSpace);
+    target = line.substr(firstSpace + 1, secondSpace - firstSpace - 1);
+    std::string version = line.substr(secondSpace + 1);
     if (method.empty() || target.empty() || target[0] != '/') return false;
-    for (char c : method)
-        if (c <= 32 || c >= 127) return false;
+    for (char character : method)
+        if (character <= 32 || character >= 127) return false;
 
     if (version.compare(0, 5, "HTTP/") != 0) return false;
     size_t dot = version.find('.', 5);
     if (dot == std::string::npos || dot == 5 || dot + 1 == version.size()) return false;
-    for (size_t i = 5; i < version.size(); ++i)
-        if (i != dot && !std::isdigit(static_cast<unsigned char>(version[i]))) return false;
+    for (size_t index = 5; index < version.size(); ++index)
+        if (index != dot && !std::isdigit(static_cast<unsigned char>(version[index]))) return false;
     return true;
 }
 
-bool has_dotdot_segment(const std::string& path) {
-    size_t start = 0;
+bool hasDotDot(const std::string& path) {
+    size_t position = 0;
     for (;;) {
-        size_t slash = path.find('/', start);
-        std::string segment = path.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
+        size_t slash = path.find('/', position);
+        std::string segment = path.substr(position, slash == std::string::npos ? std::string::npos : slash - position);
         if (segment == "..") return true; // reject a parent segment
         if (slash == std::string::npos) return false;
-        start = slash + 1;
+        position = slash + 1;
     }
 }
 
-bool read_file(const std::string& path, std::string& data) {
-    struct stat st{};
-    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return false;
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    data = ss.str();
+bool readFile(const std::string& path, std::string& data) {
+    struct stat fileStatus{};
+    if (stat(path.c_str(), &fileStatus) != 0 || !S_ISREG(fileStatus.st_mode)) return false;
+    std::ifstream input(path, std::ios::binary);
+    if (!input) return false;
+    std::ostringstream stream;
+    stream << input.rdbuf();
+    data = stream.str();
     return true;
 }
 
-bool is_directory(const std::string& path) {
-    struct stat st{};
-    return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+bool isDirectory(const std::string& path) {
+    struct stat fileStatus{};
+    return stat(path.c_str(), &fileStatus) == 0 && S_ISDIR(fileStatus.st_mode);
 }
 
 struct Reply {
@@ -99,71 +99,71 @@ struct Reply {
     std::string body;
 };
 
-Reply error_reply(int status, const std::string& reason) {
-    Reply r;
-    r.status = status;
-    r.reason = reason;
-    r.type = "text/html";
-    r.body = "<html><head><title>" + std::to_string(status) + " " + reason +
+Reply errorReply(int status, const std::string& reason) {
+    Reply reply;
+    reply.status = status;
+    reply.reason = reason;
+    reply.type = "text/html";
+    reply.body = "<html><head><title>" + std::to_string(status) + " " + reason +
              "</title></head><body><h1>" + std::to_string(status) + " " + reason +
              "</h1></body></html>\n";
-    return r;
+    return reply;
 }
 
-Reply choose_reply(const std::string& request_line, const std::string& docroot, bool& head) {
+Reply chooseReply(const std::string& requestLine, const std::string& docroot, bool& head) {
     std::string method, target;
     head = false;
-    if (!parse_request_line(request_line, method, target)) return error_reply(400, "Bad Request");
-    if (method != "GET" && method != "HEAD") return error_reply(501, "Not Implemented");
+    if (!parseRequestLine(requestLine, method, target)) return errorReply(400, "Bad Request");
+    if (method != "GET" && method != "HEAD") return errorReply(501, "Not Implemented");
     head = method == "HEAD";
     std::string path = target.substr(0, target.find('?'));
-    if (has_dotdot_segment(path)) return error_reply(403, "Forbidden");
+    if (hasDotDot(path)) return errorReply(403, "Forbidden");
 
     std::string file = docroot + path;
     if (file.back() == '/') // directory maps to index html
         file += "index.html";
-    else if (is_directory(file))
+    else if (isDirectory(file))
         file += "/index.html";
-    Reply r;
-    if (!read_file(file, r.body)) return error_reply(404, "Not Found");
-    r.type = content_type(file);
-    return r;
+    Reply reply;
+    if (!readFile(file, reply.body)) return errorReply(404, "Not Found");
+    reply.type = contentType(file);
+    return reply;
 }
 
-bool read_head(TcpConnection& conn, std::string& head) {
-    int64_t deadline = now_ms() + HEAD_TIMEOUT_MS;
-    uint8_t buf[8192];
+bool readHead(TcpConnection& connection, std::string& head) {
+    int64_t deadline = nowMs() + headTimeoutMs;
+    uint8_t chunk[8192];
     for (;;) {
         if (head.find("\r\n\r\n") != std::string::npos || head.find("\n\n") != std::string::npos)
             return true;
-        if (head.size() > MAX_HEAD) return true; // oversize head is bad request
-        int64_t left = deadline - now_ms();
-        if (left <= 0) return false;
-        long n = conn.receive(buf, sizeof buf, int(left));
-        if (n <= 0) return false;
-        head.append(reinterpret_cast<char*>(buf), size_t(n));
+        if (head.size() > maxHead) return true; // oversize head is bad request
+        int64_t timeLeft = deadline - nowMs();
+        if (timeLeft <= 0) return false;
+        long bytesRead = connection.receive(chunk, sizeof chunk, int(timeLeft));
+        if (bytesRead <= 0) return false;
+        head.append(reinterpret_cast<char*>(chunk), size_t(bytesRead));
     }
 }
 
-void serve(TcpConnection& conn, const std::string& docroot) {
+void serve(TcpConnection& connection, const std::string& docroot) {
     std::string head;
-    if (!read_head(conn, head)) {
-        conn.close();
+    if (!readHead(connection, head)) {
+        connection.close();
         return;
     }
     std::string line = head.substr(0, head.find('\n'));
     if (!line.empty() && line.back() == '\r') line.pop_back();
-    if (head.size() > MAX_HEAD && head.find('\n') == std::string::npos) line.clear();
+    if (head.size() > maxHead && head.find('\n') == std::string::npos) line.clear();
 
-    bool is_head = false;
-    Reply r = choose_reply(line, docroot, is_head);
-    fprintf(stderr, "%s -> %d\n", line.c_str(), r.status);
+    bool isHead = false;
+    Reply reply = chooseReply(line, docroot, isHead);
+    fprintf(stderr, "%s -> %d\n", line.c_str(), reply.status);
 
-    std::string out = "HTTP/1.1 " + std::to_string(r.status) + " " + r.reason + "\r\n" +
-                      "Content-Length: " + std::to_string(r.body.size()) + "\r\n" +
-                      "Content-Type: " + r.type + "\r\n" + "Connection: close\r\n\r\n";
-    if (!is_head) out += r.body; // omit body for head
-    if (conn.send_all(reinterpret_cast<const uint8_t*>(out.data()), out.size())) conn.close();
+    std::string response = "HTTP/1.1 " + std::to_string(reply.status) + " " + reply.reason + "\r\n" +
+                      "Content-Length: " + std::to_string(reply.body.size()) + "\r\n" +
+                      "Content-Type: " + reply.type + "\r\n" + "Connection: close\r\n\r\n";
+    if (!isHead) response += reply.body; // omit body for head
+    if (connection.sendAll(reinterpret_cast<const uint8_t*>(response.data()), response.size())) connection.close();
 }
 
 int usage() {
@@ -175,21 +175,21 @@ int usage() {
 
 int main(int argc, char** argv) {
     int port = 8080;
-    std::string docroot = "./www", log_path;
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (i + 1 >= argc) return usage();
+    std::string docroot = "./www", logPath;
+    for (int index = 1; index < argc; ++index) {
+        std::string arg = argv[index];
+        if (index + 1 >= argc) return usage();
         if (arg == "-p") {
-            std::string value = argv[++i];
+            std::string value = argv[++index];
             if (value.empty() || value.size() > 5) return usage();
-            for (char c : value)
-                if (!std::isdigit(static_cast<unsigned char>(c))) return usage();
+            for (char character : value)
+                if (!std::isdigit(static_cast<unsigned char>(character))) return usage();
             port = std::stoi(value);
             if (port < 1 || port > 65535) return usage();
         } else if (arg == "-d") {
-            docroot = argv[++i];
+            docroot = argv[++index];
         } else if (arg == "--log") {
-            log_path = argv[++i];
+            logPath = argv[++index];
         } else {
             return usage();
         }
@@ -197,19 +197,19 @@ int main(int argc, char** argv) {
     while (docroot.size() > 1 && docroot.back() == '/') docroot.pop_back();
 
     PacketLog log;
-    if (!log.open(log_path)) {
-        perror(log_path.c_str());
+    if (!log.open(logPath)) {
+        perror(logPath.c_str());
         return 1;
     }
-    RawSocket sock;
-    if (!sock.ok()) return 1;
-    auto conn = std::make_unique<TcpConnection>(sock, log);
+    RawSocket socket;
+    if (!socket.ok()) return 1;
+    auto connection = std::make_unique<TcpConnection>(socket, log);
 
     for (;;) {
         try {
-            if (conn->accept(uint16_t(port))) serve(*conn, docroot);
-        } catch (const std::exception& e) {
-            fprintf(stderr, "error: %s\n", e.what());
+            if (connection->accept(uint16_t(port))) serve(*connection, docroot);
+        } catch (const std::exception& error) {
+            fprintf(stderr, "error: %s\n", error.what());
         }
     }
 }

@@ -7,205 +7,203 @@
 
 namespace {
 
-constexpr int64_t HANDSHAKE_RETRY_MS = 1000;
-constexpr int64_t HANDSHAKE_GIVE_UP_MS = 8000; // stop handshake after eight seconds
-constexpr int64_t MIN_RTO_MS = 200;
-constexpr int64_t MAX_RTO_MS = 1000;
-constexpr int64_t NO_PROGRESS_MS = 10000;
-constexpr int64_t CLOSE_MS = 2000;
-constexpr uint32_t DEFAULT_PEER_MSS = 536; // used when peer omits mss
-constexpr uint32_t INITIAL_WINDOW_SEGMENTS = 10; // start with ten segments
-constexpr uint32_t MAX_CWND = 4u << 20; // cap the congestion window
+constexpr int64_t handshakeRetryMs = 1000;
+constexpr int64_t handshakeGiveUpMs = 8000;
+constexpr int64_t minRtoMs = 200;
+constexpr int64_t maxRtoMs = 1000;
+constexpr int64_t noProgressMs = 10000;
+constexpr int64_t closeMs = 2000;
+constexpr uint32_t defaultPeerMss = 536; // used when peer omits mss
+constexpr uint32_t initialWindowSegments = 10;
+constexpr uint32_t maxCwnd = 4u << 20;
 
-int64_t now_ms() {
+int64_t nowMs() {
     using namespace std::chrono;
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
 std::mt19937& rng() {
-    static std::mt19937 gen{std::random_device{}()};
-    return gen;
+    static std::mt19937 generator{std::random_device{}()};
+    return generator;
 }
 
 uint32_t random32() { return std::uniform_int_distribution<uint32_t>()(rng()); }
 
 // wrapped sequence number comparison
-bool seq_lt(uint32_t a, uint32_t b) { return int32_t(a - b) < 0; }
-bool seq_le(uint32_t a, uint32_t b) { return int32_t(a - b) <= 0; }
-bool seq_gt(uint32_t a, uint32_t b) { return int32_t(a - b) > 0; }
-bool seq_ge(uint32_t a, uint32_t b) { return int32_t(a - b) >= 0; }
+bool seqLt(uint32_t left, uint32_t right) { return int32_t(left - right) < 0; }
+bool seqLe(uint32_t left, uint32_t right) { return int32_t(left - right) <= 0; }
+bool seqGt(uint32_t left, uint32_t right) { return int32_t(left - right) > 0; }
+bool seqGe(uint32_t left, uint32_t right) { return int32_t(left - right) >= 0; }
 
 }
 
-TcpConnection::TcpConnection(RawSocket& sock, PacketLog& log) : sock_(sock), log_(log) {
-    ip_id_ = uint16_t(random32());
+TcpConnection::TcpConnection(RawSocket& socket, PacketLog& log) : socket(socket), log(log) {
+    packetId = uint16_t(random32());
 }
 
 void TcpConnection::reset() {
-    state_ = TcpState::Closed;
-    error_ = TcpError::None;
-    local_ip_ = remote_ip_ = 0;
-    local_port_ = remote_port_ = 0;
-    iss_ = snd_una_ = snd_nxt_ = snd_max_ = 0;
-    snd_wnd_ = snd_wl1_ = snd_wl2_ = 0;
-    mss_ = DEFAULT_PEER_MSS;
-    send_buf_ = nullptr;
-    send_len_ = 0;
-    send_seq_ = 0;
-    fin_pending_ = fin_sent_ = fin_acked_ = false;
-    fin_seq_ = 0;
-    last_progress_ = 0;
-    rto_ms_ = MAX_RTO_MS;
-    rto_deadline_ = -1;
-    have_rtt_ = false;
-    srtt_ = rttvar_ = 0;
-    rtt_timing_ = false;
-    cwnd_ = ssthresh_ = ca_bytes_ = 0;
-    dupacks_ = 0;
-    in_recovery_ = false;
-    recover_ = 0;
-    irs_ = rcv_nxt_ = 0;
-    out_of_order_.clear();
-    ready_.clear();
-    peer_fin_ = have_peer_fin_seq_ = false;
-    peer_fin_seq_ = 0;
+    connState = TcpState::Closed;
+    err = TcpError::None;
+    localIp = remoteIp = 0;
+    localPort = remotePort = 0;
+    initialSendSeq = unackedSeq = nextSendSeq = highestSentSeq = 0;
+    peerWindow = wndSeq = wndAck = 0;
+    mss = defaultPeerMss;
+    sendBuf = nullptr;
+    sendLen = 0;
+    sendSeq = 0;
+    finPending = finSent = finAcked = false;
+    finSeq = 0;
+    lastProgress = 0;
+    rtoMs = maxRtoMs;
+    rtoDeadline = -1;
+    haveRtt = false;
+    smoothedRtt = rttVar = 0;
+    rttTiming = false;
+    congestionWindow = ssThresh = avoidBytes = 0;
+    dupAcks = 0;
+    inRecovery = false;
+    recoverySeq = 0;
+    initialReceiveSeq = nextReceiveSeq = 0;
+    outOfOrder.clear();
+    ready.clear();
+    peerFin = sawFin = false;
+    peerFinSeq = 0;
 }
 
-void TcpConnection::fail(TcpError e) {
-    error_ = e;
-    state_ = TcpState::Closed;
-    rto_deadline_ = -1;
+void TcpConnection::fail(TcpError failure) {
+    err = failure;
+    connState = TcpState::Closed;
+    rtoDeadline = -1;
 }
 
-bool TcpConnection::next_packet(int timeout_ms, Packet& p) {
-    ssize_t n = sock_.receive(rx_, sizeof rx_, timeout_ms);
-    if (n <= 0) return false;
-    if (!parse_ipv4_header(rx_, size_t(n), p.ip)) return false;
-    if (p.ip.protocol != IPPROTO_TCP_NUM) return false;
-    return parse_tcp_segment(rx_ + p.ip.header_len, p.ip.total_len - p.ip.header_len, p.ip.src, p.ip.dst, p.tcp);
+bool TcpConnection::nextPacket(int timeoutMs, Packet& packet) {
+    ssize_t received = socket.receive(receiveBuffer, sizeof receiveBuffer, timeoutMs);
+    if (received <= 0) return false;
+    if (!parseIpv4Header(receiveBuffer, size_t(received), packet.ip)) return false;
+    if (packet.ip.protocol != ipprotoTcpNum) return false;
+    return parseTcpSegment(receiveBuffer + packet.ip.headerLen, packet.ip.totalLen - packet.ip.headerLen, packet.ip.src, packet.ip.dst, packet.tcp);
 }
 
-bool TcpConnection::belongs(const Packet& p) const {
-    return p.ip.src == remote_ip_ && p.ip.dst == local_ip_ && p.tcp.src_port == remote_port_ && p.tcp.dst_port == local_port_;
+bool TcpConnection::belongs(const Packet& packet) const {
+    return packet.ip.src == remoteIp && packet.ip.dst == localIp && packet.tcp.srcPort == remotePort && packet.tcp.dstPort == localPort;
 }
 
-void TcpConnection::send_segment(uint8_t flags, uint32_t seq, const uint8_t* payload, size_t len, bool with_mss) {
-    uint8_t packet[IPV4_HEADER_LEN + TCP_HEADER_LEN + TCP_MSS_OPTION_LEN + OUR_MSS];
-    TcpInfo t;
-    t.src_port = local_port_;
-    t.dst_port = remote_port_;
-    t.seq = seq;
-    t.ack = (flags & TCP_ACK) ? rcv_nxt_ : 0;
-    t.flags = flags;
-    t.window = OUR_WINDOW;
-    t.mss = with_mss ? OUR_MSS : -1;
-    t.payload = payload;
-    t.payload_len = len;
-    size_t tcp_len = build_tcp_segment(packet + IPV4_HEADER_LEN, local_ip_, remote_ip_, t);
+void TcpConnection::sendSegment(uint8_t flags, uint32_t sequence, const uint8_t* payload, size_t length, bool withMss) {
+    uint8_t packet[ipv4HeaderLen + tcpHeaderLen + tcpMssOptionLen + ourMss];
+    TcpInfo segment;
+    segment.srcPort = localPort;
+    segment.dstPort = remotePort;
+    segment.seq = sequence;
+    segment.ack = (flags & tcpAck) ? nextReceiveSeq : 0;
+    segment.flags = flags;
+    segment.window = ourWindow;
+    segment.mss = withMss ? ourMss : -1;
+    segment.payload = payload;
+    segment.payloadLen = length;
+    size_t tcpLength = buildTcpSegment(packet + ipv4HeaderLen, localIp, remoteIp, segment);
 
-    if (++ip_id_ == 0) ip_id_ = 1; // never send ip id zero
-    build_ipv4_header(packet, local_ip_, remote_ip_, ip_id_, IPPROTO_TCP_NUM, tcp_len);
+    if (++packetId == 0) packetId = 1; // never send ip id zero
+    buildIpv4Header(packet, localIp, remoteIp, packetId, ipprotoTcpNum, tcpLength);
 
     Ipv4Info ip;
-    ip.src = local_ip_;
-    ip.dst = remote_ip_;
+    ip.src = localIp;
+    ip.dst = remoteIp;
     ip.ttl = 64;
-    ip.id = ip_id_;
-    ip.protocol = IPPROTO_TCP_NUM;
-    log_.write("SEND", ip, t);
-    sock_.send(packet, IPV4_HEADER_LEN + tcp_len, remote_ip_);
+    ip.id = packetId;
+    ip.protocol = ipprotoTcpNum;
+    log.write("SEND", ip, segment);
+    socket.send(packet, ipv4HeaderLen + tcpLength, remoteIp);
 }
 
-void TcpConnection::send_ack() { send_segment(TCP_ACK, snd_nxt_, nullptr, 0, false); }
-
-void TcpConnection::send_syn_ack() { send_segment(TCP_SYN | TCP_ACK, iss_, nullptr, 0, true); }
-
-void TcpConnection::send_data(uint32_t seq, size_t len, bool fin) {
-    const uint8_t* payload = send_buf_ + (seq - send_seq_);
-    send_segment(TCP_ACK | TCP_PSH | (fin ? TCP_FIN : 0), seq, payload, len, false);
+void TcpConnection::sendAck() { sendSegment(tcpAck, nextSendSeq, nullptr, 0, false); }
+void TcpConnection::sendSynAck() { sendSegment(tcpSyn | tcpAck, initialSendSeq, nullptr, 0, true); }
+void TcpConnection::sendData(uint32_t sequence, size_t length, bool includeFin) {
+    const uint8_t* payload = sendBuf + (sequence - sendSeq);
+    sendSegment(tcpAck | tcpPsh | (includeFin ? tcpFin : 0), sequence, payload, length, false);
 }
 
 void TcpConnection::step(int64_t deadline) {
-    int64_t now = now_ms();
-    int64_t wait = std::max<int64_t>(0, deadline - now);
-    if (rto_deadline_ >= 0) wait = std::min(wait, std::max<int64_t>(0, rto_deadline_ - now));
+    int64_t now = nowMs();
+    int64_t waitMs = std::max<int64_t>(0, deadline - now);
+    if (rtoDeadline >= 0) waitMs = std::min(waitMs, std::max<int64_t>(0, rtoDeadline - now));
 
-    Packet p;
-    bool got = next_packet(int(wait), p);
+    Packet packet;
+    bool arrived = nextPacket(int(waitMs), packet);
 
-    for (int burst = 0; got && burst < 512; ++burst) { // read the queued packet burst
-        if (belongs(p)) {
-            log_.write("RECV", p.ip, p.tcp);
-            handle_segment(p.tcp);
-            if (state_ == TcpState::Closed) return;
+    for (int burstCount = 0; arrived && burstCount < 512; ++burstCount) {
+        if (belongs(packet)) {
+            log.write("RECV", packet.ip, packet.tcp);
+            handleSegment(packet.tcp);
+            if (connState == TcpState::Closed) return;
             output();
         }
-        got = next_packet(0, p);
+        arrived = nextPacket(0, packet);
     }
 
-    if (rto_deadline_ >= 0 && now_ms() >= rto_deadline_) on_timeout();
+    if (rtoDeadline >= 0 && nowMs() >= rtoDeadline) onTimeout();
     output();
 }
 
-void TcpConnection::established(const TcpInfo& t, int64_t first_send, bool retransmitted) {
-    snd_una_ = iss_ + 1;
-    snd_wnd_ = t.window;
-    snd_wl1_ = t.seq;
-    snd_wl2_ = t.ack;
-    send_seq_ = snd_una_;
-    send_len_ = 0;
-    if (!retransmitted) rtt_sample(now_ms() - first_send);
-    cwnd_ = INITIAL_WINDOW_SEGMENTS * mss_;
-    ssthresh_ = 0xFFFFFFFFu;
-    recover_ = iss_;
-    last_progress_ = now_ms();
-    state_ = TcpState::Established;
+void TcpConnection::established(const TcpInfo& segment, int64_t firstSend, bool retransmitted) {
+    unackedSeq = initialSendSeq + 1;
+    peerWindow = segment.window;
+    wndSeq = segment.seq;
+    wndAck = segment.ack;
+    sendSeq = unackedSeq;
+    sendLen = 0;
+    if (!retransmitted) rttSample(nowMs() - firstSend);
+    congestionWindow = initialWindowSegments * mss;
+    ssThresh = 0xFFFFFFFFu;
+    recoverySeq = initialSendSeq;
+    lastProgress = nowMs();
+    connState = TcpState::Established;
 }
 
-bool TcpConnection::connect(uint32_t remote_ip, uint16_t remote_port) {
+bool TcpConnection::connect(uint32_t remoteIp, uint16_t remotePort) {
     reset();
-    remote_ip_ = remote_ip;
-    remote_port_ = remote_port;
-    local_ip_ = local_address_for(remote_ip);
-    if (local_ip_ == 0) {
+    this->remoteIp = remoteIp;
+    this->remotePort = remotePort;
+    localIp = localAddressFor(remoteIp);
+    if (localIp == 0) {
         fail(TcpError::Timeout);
         return false;
     }
-    local_port_ = uint16_t(61000 + random32() % (65535 - 61000 + 1)); // stay above ephemeral port range
-    iss_ = random32();
-    snd_una_ = iss_;
-    snd_nxt_ = snd_max_ = iss_ + 1;
-    state_ = TcpState::SynSent;
+    localPort = uint16_t(61000 + random32() % (65535 - 61000 + 1)); // stay above ephemeral port range
+    initialSendSeq = random32();
+    unackedSeq = initialSendSeq;
+    nextSendSeq = highestSentSeq = initialSendSeq + 1;
+    connState = TcpState::SynSent;
 
-    int64_t start = now_ms();
-    int64_t give_up = start + HANDSHAKE_GIVE_UP_MS;
-    int64_t next_send = start;
-    int sends = 0;
-    while (now_ms() < give_up) {
-        if (now_ms() >= next_send) {
-            send_segment(TCP_SYN, iss_, nullptr, 0, true);
-            ++sends;
-            next_send = now_ms() + HANDSHAKE_RETRY_MS;
+    int64_t startedAt = nowMs();
+    int64_t giveUpAt = startedAt + handshakeGiveUpMs;
+    int64_t nextSendAt = startedAt;
+    int sendCount = 0;
+    while (nowMs() < giveUpAt) {
+        if (nowMs() >= nextSendAt) {
+            sendSegment(tcpSyn, initialSendSeq, nullptr, 0, true);
+            ++sendCount;
+            nextSendAt = nowMs() + handshakeRetryMs;
         }
-        Packet p;
-        int wait = int(std::max<int64_t>(0, std::min(next_send, give_up) - now_ms()));
-        if (!next_packet(wait, p) || !belongs(p)) continue;
-        log_.write("RECV", p.ip, p.tcp);
-        const TcpInfo& t = p.tcp;
-        bool ack_ok = (t.flags & TCP_ACK) && t.ack == iss_ + 1;
-        if (t.flags & TCP_RST) {
-            if (ack_ok) {
+        Packet packet;
+        int waitMs = int(std::max<int64_t>(0, std::min(nextSendAt, giveUpAt) - nowMs()));
+        if (!nextPacket(waitMs, packet) || !belongs(packet)) continue;
+        log.write("RECV", packet.ip, packet.tcp);
+        const TcpInfo& segment = packet.tcp;
+        bool ackOk = (segment.flags & tcpAck) && segment.ack == initialSendSeq + 1;
+        if (segment.flags & tcpRst) {
+            if (ackOk) {
                 fail(TcpError::Refused);
                 return false;
             }
             continue;
         }
-        if ((t.flags & TCP_SYN) && ack_ok) {
-            irs_ = t.seq;
-            rcv_nxt_ = irs_ + 1;
-            mss_ = std::min<uint32_t>(OUR_MSS, t.mss > 0 ? uint32_t(t.mss) : DEFAULT_PEER_MSS);
-            established(t, start, sends > 1);
-            send_ack();
+        if ((segment.flags & tcpSyn) && ackOk) {
+            initialReceiveSeq = segment.seq;
+            nextReceiveSeq = initialReceiveSeq + 1;
+            mss = std::min<uint32_t>(ourMss, segment.mss > 0 ? uint32_t(segment.mss) : defaultPeerMss);
+            established(segment, startedAt, sendCount > 1);
+            sendAck();
             return true;
         }
     }
@@ -213,55 +211,55 @@ bool TcpConnection::connect(uint32_t remote_ip, uint16_t remote_port) {
     return false;
 }
 
-bool TcpConnection::accept(uint16_t local_port) {
+bool TcpConnection::accept(uint16_t localPort) {
     reset();
-    local_port_ = local_port;
-    state_ = TcpState::Listen;
+    this->localPort = localPort;
+    connState = TcpState::Listen;
 
-    Packet p;
+    Packet packet;
     for (;;) {
-        if (!next_packet(1000, p)) continue;
-        const TcpInfo& t = p.tcp;
-        if (t.dst_port != local_port) continue;
-        if ((t.flags & TCP_SYN) && !(t.flags & (TCP_ACK | TCP_RST | TCP_FIN))) break;
+        if (!nextPacket(1000, packet)) continue;
+        const TcpInfo& segment = packet.tcp;
+        if (segment.dstPort != localPort) continue;
+        if ((segment.flags & tcpSyn) && !(segment.flags & (tcpAck | tcpRst | tcpFin))) break;
     }
-    local_ip_ = p.ip.dst; // answer on the syn address
-    remote_ip_ = p.ip.src;
-    remote_port_ = p.tcp.src_port;
-    log_.write("RECV", p.ip, p.tcp);
-    irs_ = p.tcp.seq;
-    rcv_nxt_ = irs_ + 1;
-    mss_ = std::min<uint32_t>(OUR_MSS, p.tcp.mss > 0 ? uint32_t(p.tcp.mss) : DEFAULT_PEER_MSS);
-    iss_ = random32();
-    snd_una_ = iss_;
-    snd_nxt_ = snd_max_ = iss_ + 1;
-    state_ = TcpState::SynReceived;
+    localIp = packet.ip.dst; // answer on the syn address
+    remoteIp = packet.ip.src;
+    remotePort = packet.tcp.srcPort;
+    log.write("RECV", packet.ip, packet.tcp);
+    initialReceiveSeq = packet.tcp.seq;
+    nextReceiveSeq = initialReceiveSeq + 1;
+    mss = std::min<uint32_t>(ourMss, packet.tcp.mss > 0 ? uint32_t(packet.tcp.mss) : defaultPeerMss);
+    initialSendSeq = random32();
+    unackedSeq = initialSendSeq;
+    nextSendSeq = highestSentSeq = initialSendSeq + 1;
+    connState = TcpState::SynReceived;
 
-    int64_t start = now_ms();
-    int64_t give_up = start + HANDSHAKE_GIVE_UP_MS;
-    int64_t next_send = start;
-    int sends = 0;
-    while (now_ms() < give_up) {
-        if (now_ms() >= next_send) {
-            send_syn_ack();
-            ++sends;
-            next_send = now_ms() + HANDSHAKE_RETRY_MS;
+    int64_t startedAt = nowMs();
+    int64_t giveUpAt = startedAt + handshakeGiveUpMs;
+    int64_t nextSendAt = startedAt;
+    int sendCount = 0;
+    while (nowMs() < giveUpAt) {
+        if (nowMs() >= nextSendAt) {
+            sendSynAck();
+            ++sendCount;
+            nextSendAt = nowMs() + handshakeRetryMs;
         }
-        int wait = int(std::max<int64_t>(0, std::min(next_send, give_up) - now_ms()));
-        if (!next_packet(wait, p) || !belongs(p)) continue;
-        log_.write("RECV", p.ip, p.tcp);
-        const TcpInfo& t = p.tcp;
-        if (t.flags & TCP_RST) {
+        int waitMs = int(std::max<int64_t>(0, std::min(nextSendAt, giveUpAt) - nowMs()));
+        if (!nextPacket(waitMs, packet) || !belongs(packet)) continue;
+        log.write("RECV", packet.ip, packet.tcp);
+        const TcpInfo& segment = packet.tcp;
+        if (segment.flags & tcpRst) {
             fail(TcpError::Reset);
             return false;
         }
-        if ((t.flags & TCP_SYN) && !(t.flags & TCP_ACK)) {
-            if (t.seq == irs_) send_syn_ack(); // our syn ack was lost
+        if ((segment.flags & tcpSyn) && !(segment.flags & tcpAck)) {
+            if (segment.seq == initialReceiveSeq) sendSynAck(); // our syn ack was lost
             continue;
         }
-        if ((t.flags & TCP_ACK) && t.ack == iss_ + 1) {
-            established(t, start, sends > 1);
-            handle_data(t); // request can ride this segment
+        if ((segment.flags & tcpAck) && segment.ack == initialSendSeq + 1) {
+            established(segment, startedAt, sendCount > 1);
+            handleData(segment); // request can ride this segment
             return true;
         }
     }
@@ -269,193 +267,193 @@ bool TcpConnection::accept(uint16_t local_port) {
     return false;
 }
 
-void TcpConnection::handle_segment(const TcpInfo& t) {
-    if (t.flags & TCP_RST) {
+void TcpConnection::handleSegment(const TcpInfo& segment) {
+    if (segment.flags & tcpRst) {
         fail(TcpError::Reset);
         return;
     }
-    if (t.flags & TCP_SYN) {
-        send_ack(); // lost handshake ack retry
+    if (segment.flags & tcpSyn) {
+        sendAck(); // lost handshake ack retry
         return;
     }
-    if (!(t.flags & TCP_ACK)) return;
-    handle_ack(t);
-    if (state_ == TcpState::Closed) return;
-    handle_data(t);
+    if (!(segment.flags & tcpAck)) return;
+    handleAck(segment);
+    if (connState == TcpState::Closed) return;
+    handleData(segment);
 }
 
-void TcpConnection::handle_ack(const TcpInfo& t) {
-    uint32_t ack = t.ack;
-    if (seq_gt(ack, snd_max_)) return; // ack covers unsent data
-    uint32_t old_window = snd_wnd_;
-    if (seq_le(snd_una_, ack) && (seq_lt(snd_wl1_, t.seq) || (snd_wl1_ == t.seq && seq_le(snd_wl2_, ack)))) {
-        snd_wnd_ = t.window;
-        snd_wl1_ = t.seq;
-        snd_wl2_ = ack;
+void TcpConnection::handleAck(const TcpInfo& segment) {
+    uint32_t ack = segment.ack;
+    if (seqGt(ack, highestSentSeq)) return; // ack covers unsent data
+    uint32_t oldWindow = peerWindow;
+    if (seqLe(unackedSeq, ack) && (seqLt(wndSeq, segment.seq) || (wndSeq == segment.seq && seqLe(wndAck, ack)))) {
+        peerWindow = segment.window;
+        wndSeq = segment.seq;
+        wndAck = ack;
     }
-    if (seq_gt(ack, snd_una_)) {
-        new_ack(ack);
-    } else if (ack == snd_una_ && t.payload_len == 0 && !(t.flags & TCP_FIN) && t.window == old_window && snd_max_ != snd_una_) {
-        duplicate_ack();
+    if (seqGt(ack, unackedSeq)) {
+        newAck(ack);
+    } else if (ack == unackedSeq && segment.payloadLen == 0 && !(segment.flags & tcpFin) && segment.window == oldWindow && highestSentSeq != unackedSeq) {
+        duplicateAck();
     }
 }
 
-void TcpConnection::new_ack(uint32_t ack) {
-    uint32_t acked = ack - snd_una_;
-    int64_t now = now_ms();
-    if (rtt_timing_ && seq_ge(ack, rtt_seq_)) {
-        rtt_sample(now - rtt_start_);
-        rtt_timing_ = false;
+void TcpConnection::newAck(uint32_t ack) {
+    uint32_t acked = ack - unackedSeq;
+    int64_t now = nowMs();
+    if (rttTiming && seqGe(ack, rttSeq)) {
+        rttSample(now - rttStart);
+        rttTiming = false;
     }
-    if (fin_sent_ && seq_gt(ack, fin_seq_)) fin_acked_ = true;
-    snd_una_ = ack;
-    if (seq_lt(snd_nxt_, snd_una_)) snd_nxt_ = snd_una_;
-    last_progress_ = now;
-    dupacks_ = 0;
+    if (finSent && seqGt(ack, finSeq)) finAcked = true;
+    unackedSeq = ack;
+    if (seqLt(nextSendSeq, unackedSeq)) nextSendSeq = unackedSeq;
+    lastProgress = now;
+    dupAcks = 0;
 
-    if (in_recovery_) {
-        if (seq_ge(ack, recover_)) {
-            cwnd_ = ssthresh_; // full ack ends recovery
-            in_recovery_ = false;
+    if (inRecovery) {
+        if (seqGe(ack, recoverySeq)) {
+            congestionWindow = ssThresh;
+            inRecovery = false;
         } else {
-            retransmit_first(); // partial ack means another loss
-            cwnd_ = (cwnd_ > acked ? cwnd_ - acked : 0) + mss_;
+            retransmitFirst(); // partial ack means another loss
+            congestionWindow = (congestionWindow > acked ? congestionWindow - acked : 0) + mss;
         }
-    } else if (cwnd_ < ssthresh_) { cwnd_ += std::min(acked, mss_); // slow start grows by mss
+    } else if (congestionWindow < ssThresh) { congestionWindow += std::min(acked, mss);
     } else {
-        ca_bytes_ += acked; // about one mss each rtt
-        if (ca_bytes_ >= cwnd_) {
-            ca_bytes_ -= cwnd_;
-            cwnd_ += mss_;
+        avoidBytes += acked; // about one mss each rtt
+        if (avoidBytes >= congestionWindow) {
+            avoidBytes -= congestionWindow;
+            congestionWindow += mss;
         }
     }
-    cwnd_ = std::min(cwnd_, MAX_CWND);
+    congestionWindow = std::min(congestionWindow, maxCwnd);
 
-    rto_deadline_ = (snd_una_ == snd_max_) ? -1 : now + rto_ms_;
+    rtoDeadline = (unackedSeq == highestSentSeq) ? -1 : now + rtoMs;
 
-    if (fin_acked_) {
-        if (state_ == TcpState::FinWait1) state_ = TcpState::FinWait2;
-        else if (state_ == TcpState::Closing || state_ == TcpState::LastAck) state_ = TcpState::Closed;
+    if (finAcked) {
+        if (connState == TcpState::FinWait1) connState = TcpState::FinWait2;
+        else if (connState == TcpState::Closing || connState == TcpState::LastAck) connState = TcpState::Closed;
     }
 }
 
-void TcpConnection::duplicate_ack() {
-    ++dupacks_;
-    if (in_recovery_) {
-        cwnd_ += mss_; // extra dupack inflates window
+void TcpConnection::duplicateAck() {
+    ++dupAcks;
+    if (inRecovery) {
+        congestionWindow += mss; // extra dupack inflates window
         return;
     }
-    if (dupacks_ == 3 && seq_gt(snd_una_, recover_)) { // reduce window once per round
-        uint32_t flight = snd_max_ - snd_una_;
-        ssthresh_ = std::max(flight / 2, 2 * mss_);
-        recover_ = snd_max_;
-        retransmit_first();
-        cwnd_ = ssthresh_ + 3 * mss_;
-        in_recovery_ = true;
-        rto_deadline_ = now_ms() + rto_ms_;
+    if (dupAcks == 3 && seqGt(unackedSeq, recoverySeq)) { // reduce window once per round
+        uint32_t inFlight = highestSentSeq - unackedSeq;
+        ssThresh = std::max(inFlight / 2, 2 * mss);
+        recoverySeq = highestSentSeq;
+        retransmitFirst();
+        congestionWindow = ssThresh + 3 * mss;
+        inRecovery = true;
+        rtoDeadline = nowMs() + rtoMs;
     }
 }
 
-void TcpConnection::handle_data(const TcpInfo& t) {
-    bool fin = t.flags & TCP_FIN;
-    if (t.payload_len == 0 && !fin) return;
-    if (peer_fin_) {
-        send_ack(); // duplicate segment we already kept
+void TcpConnection::handleData(const TcpInfo& segment) {
+    bool hasFin = segment.flags & tcpFin;
+    if (segment.payloadLen == 0 && !hasFin) return;
+    if (peerFin) {
+        sendAck();
         return;
     }
 
-    uint32_t seq = t.seq;
-    if (fin && !have_peer_fin_seq_) {
-        have_peer_fin_seq_ = true;
-        peer_fin_seq_ = seq + uint32_t(t.payload_len);
+    uint32_t sequence = segment.seq;
+    if (hasFin && !sawFin) {
+        sawFin = true;
+        peerFinSeq = sequence + uint32_t(segment.payloadLen);
     }
 
-    const uint8_t* data = t.payload;
-    size_t len = t.payload_len;
-    if (seq_lt(seq, rcv_nxt_)) {
-        uint32_t skip = rcv_nxt_ - seq;
-        if (skip >= len) {
-            len = 0;
+    const uint8_t* data = segment.payload;
+    size_t length = segment.payloadLen;
+    if (seqLt(sequence, nextReceiveSeq)) {
+        uint32_t skip = nextReceiveSeq - sequence;
+        if (skip >= length) {
+            length = 0;
         } else {
             data += skip;
-            len -= skip;
-            seq = rcv_nxt_;
+            length -= skip;
+            sequence = nextReceiveSeq;
         }
     }
-    uint32_t window_end = rcv_nxt_ + OUR_WINDOW; // trim to the receive window
-    if (len > 0 && seq_gt(seq + uint32_t(len), window_end))
-        len = seq_ge(seq, window_end) ? 0 : size_t(window_end - seq);
+    uint32_t windowEnd = nextReceiveSeq + ourWindow;
+    if (length > 0 && seqGt(sequence + uint32_t(length), windowEnd))
+        length = seqGe(sequence, windowEnd) ? 0 : size_t(windowEnd - sequence);
 
-    if (len > 0) {
-        if (seq == rcv_nxt_) {
-            ready_.append(reinterpret_cast<const char*>(data), len);
-            rcv_nxt_ += uint32_t(len);
-            drain_out_of_order();
+    if (length > 0) {
+        if (sequence == nextReceiveSeq) {
+            ready.append(reinterpret_cast<const char*>(data), length);
+            nextReceiveSeq += uint32_t(length);
+            drainOutOfOrder();
         } else {
-            std::string& slot = out_of_order_[seq - irs_]; // key ignores sequence wrap
-            if (slot.size() < len) slot.assign(reinterpret_cast<const char*>(data), len);
+            std::string& slot = outOfOrder[sequence - initialReceiveSeq]; // key ignores sequence wrap
+            if (slot.size() < length) slot.assign(reinterpret_cast<const char*>(data), length);
         }
     }
 
-    if (have_peer_fin_seq_ && rcv_nxt_ == peer_fin_seq_) peer_fin_reached();
-    send_ack(); // ack data even if duplicate
+    if (sawFin && nextReceiveSeq == peerFinSeq) peerFinReached();
+    sendAck();
 }
 
-void TcpConnection::drain_out_of_order() {
-    while (!out_of_order_.empty()) {
-        auto it = out_of_order_.begin();
-        uint32_t start = irs_ + it->first;
-        if (seq_gt(start, rcv_nxt_)) break;
-        uint32_t end = start + uint32_t(it->second.size());
-        if (seq_gt(end, rcv_nxt_)) {
-            ready_.append(it->second, size_t(rcv_nxt_ - start), std::string::npos);
-            rcv_nxt_ = end;
+void TcpConnection::drainOutOfOrder() {
+    while (!outOfOrder.empty()) {
+        auto entry = outOfOrder.begin();
+        uint32_t segmentStart = initialReceiveSeq + entry->first;
+        if (seqGt(segmentStart, nextReceiveSeq)) break;
+        uint32_t segmentEnd = segmentStart + uint32_t(entry->second.size());
+        if (seqGt(segmentEnd, nextReceiveSeq)) {
+            ready.append(entry->second, size_t(nextReceiveSeq - segmentStart), std::string::npos);
+            nextReceiveSeq = segmentEnd;
         }
-        out_of_order_.erase(it);
+        outOfOrder.erase(entry);
     }
 }
 
-void TcpConnection::peer_fin_reached() {
-    rcv_nxt_ += 1; // fin consumes one sequence number
-    peer_fin_ = true;
-    out_of_order_.clear();
-    switch (state_) {
-        case TcpState::Established: state_ = TcpState::CloseWait; break;
+void TcpConnection::peerFinReached() {
+    nextReceiveSeq += 1; // fin consumes one sequence number
+    peerFin = true;
+    outOfOrder.clear();
+    switch (connState) {
+        case TcpState::Established: connState = TcpState::CloseWait; break;
         case TcpState::FinWait1:
-            state_ = fin_acked_ ? TcpState::Closed : TcpState::Closing;
+            connState = finAcked ? TcpState::Closed : TcpState::Closing;
             break;
-        case TcpState::FinWait2: state_ = TcpState::Closed; break;
+        case TcpState::FinWait2: connState = TcpState::Closed; break;
         default: break;
     }
 }
 
-void TcpConnection::rtt_sample(int64_t ms) { // smoothed rtt plus variance
-    double m = double(std::max<int64_t>(ms, 1));
-    if (!have_rtt_) {
-        srtt_ = m;
-        rttvar_ = m / 2;
-        have_rtt_ = true;
+void TcpConnection::rttSample(int64_t elapsedMs) {
+    double measured = double(std::max<int64_t>(elapsedMs, 1));
+    if (!haveRtt) {
+        smoothedRtt = measured;
+        rttVar = measured / 2;
+        haveRtt = true;
     } else {
-        rttvar_ = 0.75 * rttvar_ + 0.25 * (srtt_ > m ? srtt_ - m : m - srtt_);
-        srtt_ = 0.875 * srtt_ + 0.125 * m;
+        rttVar = 0.75 * rttVar + 0.25 * (smoothedRtt > measured ? smoothedRtt - measured : measured - smoothedRtt);
+        smoothedRtt = 0.875 * smoothedRtt + 0.125 * measured;
     }
-    int64_t rto = int64_t(srtt_ + std::max(1.0, 4 * rttvar_));
-    rto_ms_ = std::clamp(rto, MIN_RTO_MS, MAX_RTO_MS);
+    int64_t timeout = int64_t(smoothedRtt + std::max(1.0, 4 * rttVar));
+    rtoMs = std::clamp(timeout, minRtoMs, maxRtoMs);
 }
 
-void TcpConnection::retransmit_first() {
-    rtt_timing_ = false; // karn skips retransmitted samples
-    if (seq_lt(snd_una_, data_end())) {
-        size_t len = std::min<size_t>(mss_, data_end() - snd_una_);
-        bool fin = fin_sent_ && snd_una_ + uint32_t(len) == fin_seq_;
-        send_data(snd_una_, len, fin);
-    } else if (fin_sent_ && snd_una_ == fin_seq_) {
-        send_segment(TCP_FIN | TCP_ACK, fin_seq_, nullptr, 0, false);
+void TcpConnection::retransmitFirst() {
+    rttTiming = false; // karn skips retransmitted samples
+    if (seqLt(unackedSeq, dataEnd())) {
+        size_t length = std::min<size_t>(mss, dataEnd() - unackedSeq);
+        bool includeFin = finSent && unackedSeq + uint32_t(length) == finSeq;
+        sendData(unackedSeq, length, includeFin);
+    } else if (finSent && unackedSeq == finSeq) {
+        sendSegment(tcpFin | tcpAck, finSeq, nullptr, 0, false);
     }
 }
 
 void TcpConnection::output() {
-    switch (state_) {
+    switch (connState) {
         case TcpState::Established:
         case TcpState::CloseWait:
         case TcpState::FinWait1:
@@ -464,113 +462,113 @@ void TcpConnection::output() {
         default: return;
     }
     for (;;) {
-        if (seq_lt(snd_nxt_, data_end())) {
-            uint32_t flight = snd_nxt_ - snd_una_;
-            uint32_t window = std::min(cwnd_, snd_wnd_);
-            uint32_t usable = window > flight ? window - flight : 0;
-            uint32_t unsent = data_end() - snd_nxt_;
-            uint32_t len = std::min({mss_, unsent, usable});
-            if (len == 0) return;
+        if (seqLt(nextSendSeq, dataEnd())) {
+            uint32_t inFlight = nextSendSeq - unackedSeq;
+            uint32_t window = std::min(congestionWindow, peerWindow);
+            uint32_t usableBytes = window > inFlight ? window - inFlight : 0;
+            uint32_t unsentBytes = dataEnd() - nextSendSeq;
+            uint32_t length = std::min({mss, unsentBytes, usableBytes});
+            if (length == 0) return;
 
-            if (len < mss_ && len < unsent && flight > 0) return; // wait instead of tiny segments
-            bool fin = fin_pending_ && len == unsent;
-            bool new_data = seq_ge(snd_nxt_, snd_max_);
-            send_data(snd_nxt_, len, fin);
-            if (new_data && !rtt_timing_) {
-                rtt_timing_ = true;
-                rtt_seq_ = snd_nxt_ + len;
-                rtt_start_ = now_ms();
+            if (length < mss && length < unsentBytes && inFlight > 0) return; // wait instead of tiny segments
+            bool includeFin = finPending && length == unsentBytes;
+            bool newData = seqGe(nextSendSeq, highestSentSeq);
+            sendData(nextSendSeq, length, includeFin);
+            if (newData && !rttTiming) {
+                rttTiming = true;
+                rttSeq = nextSendSeq + length;
+                rttStart = nowMs();
             }
-            snd_nxt_ += len;
-            if (fin) {
-                fin_sent_ = true;
-                fin_seq_ = snd_nxt_;
-                snd_nxt_ += 1;
+            nextSendSeq += length;
+            if (includeFin) {
+                finSent = true;
+                finSeq = nextSendSeq;
+                nextSendSeq += 1;
             }
-        } else if (fin_pending_ && snd_nxt_ == data_end()) {
-            send_segment(TCP_FIN | TCP_ACK, snd_nxt_, nullptr, 0, false);
-            fin_sent_ = true;
-            fin_seq_ = snd_nxt_;
-            snd_nxt_ += 1;
+        } else if (finPending && nextSendSeq == dataEnd()) {
+            sendSegment(tcpFin | tcpAck, nextSendSeq, nullptr, 0, false);
+            finSent = true;
+            finSeq = nextSendSeq;
+            nextSendSeq += 1;
         } else {
             return;
         }
-        if (seq_gt(snd_nxt_, snd_max_)) snd_max_ = snd_nxt_;
-        if (rto_deadline_ < 0) rto_deadline_ = now_ms() + rto_ms_;
+        if (seqGt(nextSendSeq, highestSentSeq)) highestSentSeq = nextSendSeq;
+        if (rtoDeadline < 0) rtoDeadline = nowMs() + rtoMs;
     }
 }
 
-void TcpConnection::on_timeout() {
-    if (snd_una_ == snd_max_) {
-        rto_deadline_ = -1;
+void TcpConnection::onTimeout() {
+    if (unackedSeq == highestSentSeq) {
+        rtoDeadline = -1;
         return;
     }
-    uint32_t flight = snd_max_ - snd_una_;
-    ssthresh_ = std::max(flight / 2, 2 * mss_);
-    cwnd_ = mss_;
-    ca_bytes_ = 0;
-    dupacks_ = 0;
-    in_recovery_ = false;
-    recover_ = snd_max_;
-    rto_ms_ = std::min(rto_ms_ * 2, MAX_RTO_MS);
-    rtt_timing_ = false;
-    snd_nxt_ = snd_una_; // resend from the first hole
-    rto_deadline_ = -1;
+    uint32_t inFlight = highestSentSeq - unackedSeq;
+    ssThresh = std::max(inFlight / 2, 2 * mss);
+    congestionWindow = mss;
+    avoidBytes = 0;
+    dupAcks = 0;
+    inRecovery = false;
+    recoverySeq = highestSentSeq;
+    rtoMs = std::min(rtoMs * 2, maxRtoMs);
+    rttTiming = false;
+    nextSendSeq = unackedSeq; // resend from the first hole
+    rtoDeadline = -1;
     output();
-    if (rto_deadline_ < 0) rto_deadline_ = now_ms() + rto_ms_;
+    if (rtoDeadline < 0) rtoDeadline = nowMs() + rtoMs;
 }
 
-bool TcpConnection::send_all(const uint8_t* data, size_t len) {
-    if (state_ != TcpState::Established && state_ != TcpState::CloseWait) return false;
-    if (len == 0) return true;
-    send_buf_ = data;
-    send_len_ = len;
-    send_seq_ = snd_una_;
-    last_progress_ = now_ms();
+bool TcpConnection::sendAll(const uint8_t* data, size_t length) {
+    if (connState != TcpState::Established && connState != TcpState::CloseWait) return false;
+    if (length == 0) return true;
+    sendBuf = data;
+    sendLen = length;
+    sendSeq = unackedSeq;
+    lastProgress = nowMs();
     output();
-    while (seq_lt(snd_una_, data_end())) {
-        if (error_ != TcpError::None || state_ == TcpState::Closed) return false;
-        if (now_ms() - last_progress_ > NO_PROGRESS_MS) {
+    while (seqLt(unackedSeq, dataEnd())) {
+        if (err != TcpError::None || connState == TcpState::Closed) return false;
+        if (nowMs() - lastProgress > noProgressMs) {
             fail(TcpError::Timeout);
             return false;
         }
-        step(now_ms() + 200);
+        step(nowMs() + 200);
     }
-    send_buf_ = nullptr;
-    send_seq_ = snd_una_;
-    send_len_ = 0;
+    sendBuf = nullptr;
+    sendSeq = unackedSeq;
+    sendLen = 0;
     return true;
 }
 
-long TcpConnection::receive(uint8_t* buf, size_t cap, int timeout_ms) {
-    int64_t deadline = now_ms() + timeout_ms;
-    while (ready_.empty()) {
-        if (peer_fin_) return 0;
-        if (error_ != TcpError::None || state_ == TcpState::Closed) return -1;
-        if (now_ms() >= deadline) return -2;
+long TcpConnection::receive(uint8_t* buffer, size_t capacity, int timeoutMs) {
+    int64_t deadline = nowMs() + timeoutMs;
+    while (ready.empty()) {
+        if (peerFin) return 0;
+        if (err != TcpError::None || connState == TcpState::Closed) return -1;
+        if (nowMs() >= deadline) return -2;
         step(deadline);
     }
-    size_t n = std::min(cap, ready_.size());
-    std::memcpy(buf, ready_.data(), n);
-    ready_.erase(0, n);
-    return long(n);
+    size_t byteCount = std::min(capacity, ready.size());
+    std::memcpy(buffer, ready.data(), byteCount);
+    ready.erase(0, byteCount);
+    return long(byteCount);
 }
 
 void TcpConnection::close() {
-    if (error_ != TcpError::None) return;
-    if (state_ == TcpState::Established) state_ = TcpState::FinWait1;
-    else if (state_ == TcpState::CloseWait) state_ = TcpState::LastAck;
+    if (err != TcpError::None) return;
+    if (connState == TcpState::Established) connState = TcpState::FinWait1;
+    else if (connState == TcpState::CloseWait) connState = TcpState::LastAck;
     else {
-        state_ = TcpState::Closed;
+        connState = TcpState::Closed;
         return;
     }
-    fin_pending_ = true;
-    int64_t deadline = now_ms() + CLOSE_MS;
+    finPending = true;
+    int64_t deadline = nowMs() + closeMs;
     output();
-    while (now_ms() < deadline && error_ == TcpError::None) {
-        if (fin_acked_ && peer_fin_) break;
+    while (nowMs() < deadline && err == TcpError::None) {
+        if (finAcked && peerFin) break;
         step(deadline);
     }
-    state_ = TcpState::Closed; // no time wait after close
-    rto_deadline_ = -1;
+    connState = TcpState::Closed; // no time wait after close
+    rtoDeadline = -1;
 }

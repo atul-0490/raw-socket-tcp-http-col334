@@ -15,8 +15,8 @@ public:
 
     bool open(const std::string& path); // empty path leaves logging off
 
-    void write(const char* dir, const Ipv4Info& ip, const TcpInfo& tcp); // one send or recv line
+    void write(const char* direction, const Ipv4Info& ip, const TcpInfo& tcp);
 
 private:
-    FILE* file_ = nullptr;
+    FILE* file = nullptr;
 };

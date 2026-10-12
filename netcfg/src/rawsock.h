@@ -11,14 +11,14 @@ public:
     RawSocket(const RawSocket&) = delete;
     RawSocket& operator=(const RawSocket&) = delete;
 
-    bool ok() const { return fd_ >= 0; }
+    bool ok() const { return socketFd >= 0; }
 
-    bool send(const uint8_t* packet, size_t len, uint32_t dst_ip); // one complete ipv4 packet
+    bool send(const uint8_t* packet, size_t length, uint32_t destinationIp);
 
-    ssize_t receive(uint8_t* buf, size_t cap, int timeout_ms); // zero when nothing arrives
+    ssize_t receive(uint8_t* buffer, size_t capacity, int timeoutMs); // zero when nothing arrives
 
 private:
-    int fd_ = -1;
+    int socketFd = -1;
 };
 
-uint32_t local_address_for(uint32_t dst_ip); // route lookup sends nothing
+uint32_t localAddressFor(uint32_t destinationIp); // route lookup sends nothing
